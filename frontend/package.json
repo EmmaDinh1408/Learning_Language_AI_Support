@@ -1,6 +1,6 @@
 {
   "name": "eve-language-support",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "lucide-react": "^1.72.0",
+    "piper-phonemize": "1.5.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

@@ -46,6 +46,7 @@ import type { LucideIcon } from "lucide-react";
 import { api } from "./api";
 import type { Account, ApiCard, CreateCardInput, Language, PartnerReply, Preferences, Progress, ScheduleItem } from "./api";
 import { encodeMonoWav } from "./audio";
+import { cancelSpeech, speakText } from "./speech";
 
 type Screen = "aac" | "eve" | "schedule";
 type ParentTab = "overview" | "cards" | "settings";
@@ -145,6 +146,7 @@ function AuthScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const visibleError = busy ? "" : error || serverError;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -309,11 +311,10 @@ function AuthScreen({
                 </button>
               </div>
             </label>
-            {error && <p className="error-note" role="alert">{error}</p>}
-            <button className="primary auth-submit" type="submit">
+            {visibleError && <p className="error-note" role="alert">{visibleError}</p>}
+            <button className="primary auth-submit" type="submit" disabled={busy}>
               {busy ? "Đang xử lý…" : tab === "login" ? "Đăng nhập" : "Tạo tài khoản"}
             </button>
-            {serverError && <p className="error-note" role="alert">{serverError}</p>}
             <p className="terms">
               Dữ liệu được lưu trên máy này. Không gửi âm thanh của bé đến dịch vụ bên ngoài.
             </p>
@@ -384,6 +385,8 @@ function AacScreen({
   const [category, setCategory] = useState("Tất cả");
   const [sentence, setSentence] = useState<AacCard[]>([]);
   const [speaking, setSpeaking] = useState(false);
+  const [speechError, setSpeechError] = useState("");
+  const speechRequestRef = useRef(0);
   const categories = ["Tất cả", ...new Set(cards.map((card) => card.category))];
   const categoryLabel = (value: string) => {
     if (lang === "vi") {
@@ -428,19 +431,22 @@ function AacScreen({
 
   const speak = (text: string) => {
     if (!preferences.sound) return;
+    const requestId = ++speechRequestRef.current;
+    setSpeechError("");
     setSpeaking(true);
-    const speech = window.speechSynthesis;
-    if (!speech) {
-      setSpeaking(false);
-      return;
-    }
-    speech.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang === "vi" ? "vi-VN" : "en-US";
-    utterance.rate = Number(preferences.rate.replace("×", ""));
-    utterance.onend = () => setSpeaking(false);
-    speech.speak(utterance);
+    void speakText(text, lang, Number(preferences.rate.replace("×", "")))
+      .then(() => {
+        if (speechRequestRef.current === requestId) setSpeaking(false);
+      })
+      .catch((reason: unknown) => {
+        if (speechRequestRef.current === requestId) {
+          setSpeaking(false);
+          setSpeechError(reason instanceof Error ? reason.message : "EVE chưa đọc được câu này.");
+        }
+      });
   };
+
+  useEffect(() => () => cancelSpeech(), []);
 
   const addCard = (card: AacCard) => {
     if (sentence.length >= 5) return;
@@ -503,6 +509,7 @@ function AacScreen({
           </div>
         </div>
       </section>
+      {speechError && <p className="speech-error" role="status">{speechError}</p>}
 
       <nav className="category-strip" aria-label={lang === "vi" ? "Danh mục thẻ" : "Card categories"}>
         {categories.map((item) => (
@@ -615,24 +622,21 @@ function SpeechScreen({ lang, preferences }: { lang: Language; preferences: Pref
     (lang === "vi" ? "Chào con! Hôm nay con cảm thấy thế nào?" : "Hi! How are you feeling today?");
 
   const speak = (text: string) => {
-    if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang === "vi" ? "vi-VN" : "en-US";
-    utterance.rate = Number(preferences.rate.replace("×", ""));
-    if (preferences.sound) window.speechSynthesis.speak(utterance);
+    if (!preferences.sound) return;
+    setError("");
+    void speakText(text, lang, Number(preferences.rate.replace("×", ""))).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : "Không thể phát giọng đọc.");
+    });
   };
 
   useEffect(() => {
-    if (!preferences.sound || !("speechSynthesis" in window)) return;
+    if (!preferences.sound) return;
     const greeting =
       lang === "vi" ? "Chào con! Hôm nay con muốn làm gì?" : "Hi! What would you like to do today?";
-    const utterance = new SpeechSynthesisUtterance(greeting);
-    utterance.lang = lang === "vi" ? "vi-VN" : "en-US";
-    utterance.rate = Number(preferences.rate.replace("×", ""));
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-    return () => window.speechSynthesis.cancel();
+    void speakText(greeting, lang, Number(preferences.rate.replace("×", ""))).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : "Không thể phát giọng đọc.");
+    });
+    return () => cancelSpeech();
   }, [lang, preferences.rate, preferences.sound]);
 
   const stopRecording = async () => {

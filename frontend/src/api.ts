@@ -66,17 +66,31 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    credentials: "same-origin",
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...init?.headers,
-    },
-  });
+const connectionError = "Không thể kết nối máy chủ EVE cục bộ. Hãy kiểm tra backend rồi thử lại.";
 
-  const payload = (await response.json()) as T | { error?: string };
+async function fetchApi(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, { ...init, credentials: "same-origin" });
+  } catch {
+    throw new ApiError(connectionError, 0);
+  }
+}
+
+function invalidResponse(response: Response): ApiError {
+  const message = [502, 503, 504].includes(response.status)
+    ? connectionError
+    : `Máy chủ EVE trả về phản hồi không hợp lệ (${response.status}).`;
+  return new ApiError(message, response.status);
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  let payload: T | { error?: string };
+  try {
+    payload = (await response.json()) as typeof payload;
+  } catch {
+    throw invalidResponse(response);
+  }
+
   if (!response.ok) {
     const message =
       typeof payload === "object" && payload !== null && "error" in payload
@@ -87,23 +101,43 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-async function uploadAudio<T>(path: string, audio: Blob, language: Language): Promise<T> {
-  const response = await fetch(path, {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetchApi(path, {
+    ...init,
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+
+  return readJson<T>(response);
+}
+
+async function uploadAudio<T>(path: string, audio: Blob, language: Language, signal?: AbortSignal): Promise<T> {
+  const response = await fetchApi(path, {
     method: "POST",
-    credentials: "same-origin",
     headers: {
       "Content-Type": "audio/wav",
       "X-Speech-Language": language,
     },
     body: audio,
+    signal,
   });
-  const payload = (await response.json()) as T | { error?: string };
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" && payload !== null && "error" in payload ? payload.error : undefined;
-    throw new ApiError(message || `Yêu cầu thất bại (${response.status}).`, response.status);
+  return readJson<T>(response);
+}
+
+async function synthesizeSpeech(text: string, device = false, signal?: AbortSignal, language: Language = "vi"): Promise<Blob> {
+  const response = await fetchApi(device ? "/api/v2/speech/synthesize" : "/api/speech/synthesize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, language }),
+    signal,
+  });
+  if (!response.ok) await readJson(response);
+  if (response.headers.get("Content-Type")?.split(";")[0] !== "audio/wav") {
+    throw invalidResponse(response);
   }
-  return payload as T;
+  return response.blob();
 }
 
 function jsonBody(value: unknown): Pick<RequestInit, "body"> {
@@ -150,4 +184,7 @@ export const api = {
     }),
   transcribeSpeech: (audio: Blob, language: Language) =>
     uploadAudio<{ text: string }>("/api/speech/transcribe", audio, language),
+  transcribeDeviceSpeech: (audio: Blob, language: Language, signal: AbortSignal) =>
+    uploadAudio<{ text: string }>("/api/v2/speech/transcribe", audio, language, signal),
+  synthesizeSpeech,
 };

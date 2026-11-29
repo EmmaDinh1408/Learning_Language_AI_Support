@@ -742,6 +742,12 @@
 .speak-all.is-speaking svg {
   animation: pulse 1s infinite;
 }
+.speech-error {
+  margin: -8px 0 12px;
+  color: #b45137;
+  font-size: 13px;
+  font-weight: 700;
+}
 .erase {
   width: 64px;
   border: 0;

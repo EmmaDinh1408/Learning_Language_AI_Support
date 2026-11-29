@@ -4,3 +4,9 @@ backend/data/
 backend/models/
 frontend/node_modules/
 frontend/dist/
+supabase/.temp/
+supabase/functions/.env*
+android/.gradle/
+android/local.properties
+android/**/build/
+dist-apk/

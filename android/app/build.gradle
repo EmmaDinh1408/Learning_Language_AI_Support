@@ -1,0 +1,125 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'com.chaquo.python'
+}
+
+def parentDir = rootProject.projectDir.parentFile
+def pythonFiles = layout.buildDirectory.dir('generated/evePython')
+def androidFiles = layout.buildDirectory.dir('generated/eveAssets')
+def speechAssets = file(providers.gradleProperty('eveSpeechAssets').getOrElse(new File(parentDir, 'backend/models/android-toolchain').absolutePath))
+def candidate = file(providers.gradleProperty('eveModel').getOrElse(
+    new File(speechAssets, 'Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm').absolutePath
+))
+def voices = ['vits-piper-vi_VN-vais1000-medium', 'vits-piper-en_US-ljspeech-medium']
+def publicSetting = { String name ->
+    def value = providers.environmentVariable(name).getOrElse('')
+    groovy.json.JsonOutput.toJson(value)
+}
+
+android {
+    namespace 'vn.eve.language'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'vn.eve.language'
+        minSdk 31
+        targetSdk 35
+        versionCode 3
+        versionName '3.0'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        buildConfigField 'String', 'SUPABASE_URL', publicSetting('EVE_SUPABASE_URL')
+        buildConfigField 'String', 'SUPABASE_KEY', publicSetting('EVE_SUPABASE_PUBLISHABLE_KEY')
+    }
+    buildFeatures { buildConfig true }
+    sourceSets {
+        main {
+            assets.srcDir androidFiles
+        }
+    }
+    androidResources { noCompress += ['litertlm'] }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging false
+            pickFirsts += ['**/libc++_shared.so']
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.12'
+        if (providers.environmentVariable('EVE_BUILD_PYTHON').isPresent()) {
+            buildPython(providers.environmentVariable('EVE_BUILD_PYTHON').get())
+        }
+    }
+    sourceSets {
+        getByName('main') { srcDir pythonFiles }
+    }
+}
+
+def copyPython = tasks.register('copyEvePython', Sync) {
+    into pythonFiles
+    for (String pkg : ['backend', 'model']) {
+        from(new File(parentDir, pkg)) {
+            include '*.py'
+            exclude 'test_*.py'
+            into pkg
+        }
+    }
+}
+
+def packageRuntime = tasks.register('packageEveRuntime', Sync) {
+    into androidFiles
+    from(new File(parentDir, 'frontend/dist')) { into 'web' }
+    from(new File(parentDir, 'frontend/src/content.json'))
+    for (String name : ['vosk-model-small-vn-0.4', 'vosk-model-small-en-us-0.15']) {
+        from(new File(parentDir, "backend/models/${name}")) { into "models/${name}" }
+    }
+    for (String name : voices) {
+        from(new File(speechAssets, name)) {
+            include '*.onnx', 'tokens.txt', 'espeak-ng-data/**', 'LICENSE*', 'MODEL_CARD*'
+            into "models/${name}"
+        }
+    }
+    from(candidate) { into 'models'; rename { 'companion.litertlm' } }
+    doFirst {
+        if (!new File(parentDir, 'frontend/dist/index.html').isFile()) {
+            throw new GradleException('Build the frontend before Gradle so the APK contains the web assets.')
+        }
+        for (String name : ['vosk-model-small-vn-0.4', 'vosk-model-small-en-us-0.15']) {
+            if (!new File(parentDir, "backend/models/${name}/am/final.mdl").isFile()) {
+                throw new GradleException("Missing voice asset ${name}. Run scripts/setup_speech_models.ps1.")
+            }
+        }
+        if (!candidate.isFile()) {
+            throw new GradleException('The eveModel file does not exist.')
+        }
+        if (!new File(speechAssets, 'sherpa-onnx.aar').isFile() || voices.any {
+            !new File(speechAssets, "${it}/tokens.txt").isFile() || !new File(speechAssets, "${it}/espeak-ng-data").isDirectory()
+        }) {
+            throw new GradleException('Missing bundled Sherpa Android TTS library or voices.')
+        }
+    }
+}
+
+tasks.named('preBuild') { dependsOn(copyPython, packageRuntime) }
+tasks.configureEach { task ->
+    if (task.name != 'copyEvePython' && task.name.contains('Python')) task.dependsOn(copyPython)
+    if (task.name.startsWith('merge') && task.name.endsWith('Assets')) task.dependsOn(packageRuntime)
+}
+
+dependencies {
+    implementation 'com.alphacephei:vosk-android:0.3.47'
+    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.18.0'
+    implementation files(new File(speechAssets, 'sherpa-onnx.aar'))
+}

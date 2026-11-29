@@ -1,1 +1,2 @@
 vosk==0.3.45
+sherpa-onnx==1.13.8

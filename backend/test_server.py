@@ -14,6 +14,7 @@ from unittest.mock import patch
 from backend.server import Database, EveHandler, EveServer
 from model.ollama_partner import OllamaModelMissing
 from model.speech_recognition import SpeechRuntimeUnavailable
+from model.speech_synthesis import SpeechSynthesisRuntimeUnavailable
 
 
 class ApiTests(unittest.TestCase):
@@ -78,6 +79,20 @@ class ApiTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             response = error
         return response.status, json.loads(response.read().decode())
+
+    def request_synthesis(self, body):
+        data = json.dumps(body).encode()
+        request = urllib.request.Request(
+            self.base_url + "/api/speech/synthesize",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            response = self.client.open(request, timeout=5)
+        except urllib.error.HTTPError as error:
+            response = error
+        return response.status, response.headers, response.read()
 
     @staticmethod
     def short_wav():
@@ -145,6 +160,36 @@ class ApiTests(unittest.TestCase):
             status, error = self.request_audio(audio)
         self.assertEqual(status, 503)
         self.assertIn("chưa được cài đặt", error["error"].lower())
+
+    def test_vietnamese_synthesis_returns_uncached_local_wav(self):
+        phrase = "Con muốn uống sữa"
+        audio = self.short_wav()
+        with patch("backend.server.synthesize_vietnamese", return_value=audio) as synthesize:
+            status, headers, body = self.request_synthesis({"text": phrase})
+
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "audio/wav")
+        self.assertEqual(body, audio)
+        synthesize.assert_called_once_with(phrase)
+        with EveHandler.database.connect() as connection:
+            events = connection.execute(
+                "SELECT COUNT(*) FROM events WHERE user_id = ?",
+                (self.request("/api/auth/session")[1]["user"]["id"],),
+            ).fetchone()[0]
+        self.assertEqual(events, 0)
+
+    def test_vietnamese_synthesis_reports_missing_runtime_and_invalid_text(self):
+        with patch(
+            "backend.server.synthesize_vietnamese",
+            side_effect=SpeechSynthesisRuntimeUnavailable("Piper is not installed"),
+        ):
+            status, _, body = self.request_synthesis({"text": "Con muốn uống sữa"})
+        self.assertEqual(status, 503)
+        self.assertIn("Piper", json.loads(body)["error"])
+
+        status, _, body = self.request_synthesis({"text": ""})
+        self.assertEqual(status, 400)
+        self.assertIn("text", json.loads(body)["error"])
 
     def test_cards_schedule_and_usage_are_persisted_for_account(self):
         status, cards = self.request("/api/cards")

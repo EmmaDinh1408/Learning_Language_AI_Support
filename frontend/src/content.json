@@ -1,0 +1,210 @@
+{
+  "categories": [
+    {"id":"need","vi":"Con cần","en":"I need","prompt":{"vi":"Con cần gì?","en":"What do you need?"}},
+    {"id":"food","vi":"Ăn, uống","en":"Food and drink","prompt":{"vi":"Con muốn ăn hay uống gì?","en":"What would you like to eat or drink?"}},
+    {"id":"feeling","vi":"Cảm xúc","en":"Feelings","prompt":{"vi":"Con đang cảm thấy thế nào?","en":"How do you feel?"}},
+    {"id":"activity","vi":"Hoạt động","en":"Activities","prompt":{"vi":"Con muốn làm gì?","en":"What would you like to do?"}},
+    {"id":"people","vi":"Người và nơi","en":"People and places","prompt":{"vi":"Con muốn gặp ai hoặc đến đâu?","en":"Who would you like to see, or where would you like to go?"}}
+  ],
+  "cards": [
+    {"id":"I","vi":"Con","en":"I","category":"need","kind":"pronoun","icon":"person"},
+    {"id":"want","vi":"Muốn","en":"Want","category":"need","kind":"verb","icon":"heart"},
+    {"id":"help","vi":"Giúp con","en":"Help me","category":"need","kind":"noun","icon":"sparkles"},
+    {"id":"more","vi":"Thêm nữa","en":"More","category":"need","kind":"noun","icon":"sparkles"},
+    {"id":"stop","vi":"Dừng lại","en":"Stop","category":"need","kind":"noun","icon":"sparkles"},
+    {"id":"yes","vi":"Có","en":"Yes","category":"need","kind":"noun","icon":"sparkles"},
+    {"id":"no","vi":"Không","en":"No","category":"need","kind":"noun","icon":"sparkles"},
+    {"id":"please","vi":"Làm ơn","en":"Please","category":"need","kind":"noun","icon":"sparkles"},
+    {"id":"thanks","vi":"Cảm ơn","en":"Thank you","category":"need","kind":"noun","icon":"sparkles"},
+    {"id":"rest","vi":"Nghỉ","en":"Rest","category":"need","kind":"verb","icon":"leaf"},
+    {"id":"drink","vi":"Uống","en":"Drink","category":"food","kind":"verb","icon":"milk"},
+    {"id":"milk","vi":"Sữa","en":"Milk","category":"food","kind":"noun","icon":"milk"},
+    {"id":"eat","vi":"Ăn","en":"Eat","category":"food","kind":"verb","icon":"coffee"},
+    {"id":"apple","vi":"Táo","en":"Apple","category":"food","kind":"noun","icon":"apple"},
+    {"id":"cookie","vi":"Bánh","en":"Cookie","category":"food","kind":"noun","icon":"cookie"},
+    {"id":"water","vi":"Nước","en":"Water","category":"food","kind":"noun","icon":"milk"},
+    {"id":"rice","vi":"Cơm","en":"Rice","category":"food","kind":"noun","icon":"coffee"},
+    {"id":"banana","vi":"Chuối","en":"Banana","category":"food","kind":"noun","icon":"coffee"},
+    {"id":"bread","vi":"Bánh mì","en":"Bread","category":"food","kind":"noun","icon":"coffee"},
+    {"id":"soup","vi":"Canh","en":"Soup","category":"food","kind":"noun","icon":"coffee"},
+    {"id":"happy","vi":"Vui","en":"Happy","category":"feeling","kind":"feeling","icon":"laugh"},
+    {"id":"love","vi":"Yêu","en":"Love","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"sad","vi":"Buồn","en":"Sad","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"scared","vi":"Sợ","en":"Scared","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"angry","vi":"Giận","en":"Angry","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"tired","vi":"Mệt","en":"Tired","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"hurt","vi":"Đau","en":"It hurts","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"calm","vi":"Bình tĩnh","en":"Calm","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"surprised","vi":"Ngạc nhiên","en":"Surprised","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"uncomfortable","vi":"Khó chịu","en":"Uncomfortable","category":"feeling","kind":"feeling","icon":"heart"},
+    {"id":"play","vi":"Chơi","en":"Play","category":"activity","kind":"verb","icon":"game"},
+    {"id":"sleep","vi":"Ngủ","en":"Sleep","category":"activity","kind":"verb","icon":"moon"},
+    {"id":"read","vi":"Đọc sách","en":"Read","category":"activity","kind":"verb","icon":"game"},
+    {"id":"draw","vi":"Vẽ","en":"Draw","category":"activity","kind":"verb","icon":"game"},
+    {"id":"walk","vi":"Đi bộ","en":"Walk","category":"activity","kind":"verb","icon":"game"},
+    {"id":"listen","vi":"Nghe","en":"Listen","category":"activity","kind":"verb","icon":"game"},
+    {"id":"wash","vi":"Rửa tay","en":"Wash hands","category":"activity","kind":"verb","icon":"game"},
+    {"id":"sit","vi":"Ngồi","en":"Sit","category":"activity","kind":"verb","icon":"game"},
+    {"id":"stand","vi":"Đứng","en":"Stand","category":"activity","kind":"verb","icon":"game"},
+    {"id":"open","vi":"Mở","en":"Open","category":"activity","kind":"verb","icon":"game"},
+    {"id":"mom","vi":"Mẹ","en":"Mom","category":"people","kind":"noun","icon":"person"},
+    {"id":"dad","vi":"Ba","en":"Dad","category":"people","kind":"noun","icon":"person"},
+    {"id":"grandma","vi":"Bà","en":"Grandma","category":"people","kind":"noun","icon":"person"},
+    {"id":"grandpa","vi":"Ông","en":"Grandpa","category":"people","kind":"noun","icon":"person"},
+    {"id":"friend","vi":"Bạn","en":"Friend","category":"people","kind":"noun","icon":"person"},
+    {"id":"teacher","vi":"Cô giáo","en":"Teacher","category":"people","kind":"noun","icon":"person"},
+    {"id":"home","vi":"Nhà","en":"Home","category":"people","kind":"noun","icon":"person"},
+    {"id":"school","vi":"Trường","en":"School","category":"people","kind":"noun","icon":"person"},
+    {"id":"room","vi":"Phòng","en":"Room","category":"people","kind":"noun","icon":"person"},
+    {"id":"bathroom","vi":"Nhà vệ sinh","en":"Bathroom","category":"people","kind":"noun","icon":"person"}
+  ],
+  "scenarios": [
+    {
+      "id": "breakfast",
+      "vi": "Ăn sáng",
+      "en": "Breakfast",
+      "question": {
+        "vi": "Con muốn uống gì?",
+        "en": "What would you like to drink?"
+      },
+      "options": [
+        {
+          "id": "milk",
+          "branches": [
+            {
+              "id": "milk_followup",
+              "vi": "Con chọn sữa.",
+              "en": "You chose milk."
+            },
+            {
+              "id": "milk_confirm",
+              "vi": "Một ly sữa cho con.",
+              "en": "A glass of milk for you."
+            }
+          ]
+        },
+        {
+          "id": "water",
+          "branches": [
+            {
+              "id": "water_followup",
+              "vi": "Con chọn nước.",
+              "en": "You chose water."
+            },
+            {
+              "id": "water_confirm",
+              "vi": "Một ly nước cho con.",
+              "en": "A glass of water for you."
+            }
+          ]
+        }
+      ],
+      "followup": {
+        "vi": "Con muốn thêm nữa hay dừng lại?",
+        "en": "Would you like more or to stop?"
+      },
+      "end": [
+        "more",
+        "stop"
+      ]
+    },
+    {
+      "id": "play",
+      "vi": "Giờ chơi",
+      "en": "Play time",
+      "question": {
+        "vi": "Con muốn vẽ hay đọc sách?",
+        "en": "Would you like to draw or read?"
+      },
+      "options": [
+        {
+          "id": "draw",
+          "branches": [
+            {
+              "id": "draw_followup",
+              "vi": "Con chọn vẽ.",
+              "en": "You chose to draw."
+            },
+            {
+              "id": "draw_confirm",
+              "vi": "Mình cùng vẽ nhé.",
+              "en": "Let's draw together."
+            }
+          ]
+        },
+        {
+          "id": "read",
+          "branches": [
+            {
+              "id": "read_followup",
+              "vi": "Con chọn đọc sách.",
+              "en": "You chose to read."
+            },
+            {
+              "id": "read_confirm",
+              "vi": "Mình cùng đọc sách nhé.",
+              "en": "Let's read together."
+            }
+          ]
+        }
+      ],
+      "followup": {
+        "vi": "Con muốn chơi tiếp hay nghỉ?",
+        "en": "Would you like to play or rest?"
+      },
+      "end": [
+        "play",
+        "rest"
+      ]
+    },
+    {
+      "id": "feelings",
+      "vi": "Con cảm thấy thế nào?",
+      "en": "How do you feel?",
+      "question": {
+        "vi": "Con đang vui hay buồn?",
+        "en": "Are you happy or sad?"
+      },
+      "options": [
+        {
+          "id": "happy",
+          "branches": [
+            {
+              "id": "happy_followup",
+              "vi": "EVE nghe con nói con vui.",
+              "en": "I hear that you feel happy."
+            },
+            {
+              "id": "happy_confirm",
+              "vi": "Cảm ơn con đã nói con vui.",
+              "en": "Thank you for saying you feel happy."
+            }
+          ]
+        },
+        {
+          "id": "sad",
+          "branches": [
+            {
+              "id": "sad_followup",
+              "vi": "EVE nghe con nói con buồn.",
+              "en": "I hear that you feel sad."
+            },
+            {
+              "id": "sad_confirm",
+              "vi": "Cảm ơn con đã nói con buồn.",
+              "en": "Thank you for saying you feel sad."
+            }
+          ]
+        }
+      ],
+      "followup": {
+        "vi": "Con muốn nghỉ hay nhờ giúp đỡ?",
+        "en": "Would you like to rest or ask for help?"
+      },
+      "end": [
+        "rest",
+        "help"
+      ]
+    }
+  ]
+}

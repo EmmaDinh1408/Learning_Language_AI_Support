@@ -1,0 +1,7 @@
+project_id = "eve-scenarios"
+
+[functions.scenario-branch]
+verify_jwt = true
+
+[functions.voice-companion]
+verify_jwt = true

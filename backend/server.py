@@ -17,13 +17,15 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from model.language_partner import SUPPORTED_LANGUAGES
+from backend.workspace import Workspace, WorkspaceError, same_origin
+from backend.chat_store import ChatError
 from model.local_assistant import AssistantConfigurationError, reply_for_child
 from model.ollama_partner import OllamaModelMissing, OllamaResponseError, OllamaUnavailable
 from model.speech_recognition import (
@@ -31,7 +33,15 @@ from model.speech_recognition import (
     InvalidSpeechAudio,
     SpeechModelUnavailable,
     SpeechRuntimeUnavailable,
+    speech_availability,
     transcribe_wav,
+)
+from model.speech_synthesis import (
+    SpeechSynthesisError,
+    SpeechSynthesisModelUnavailable,
+    SpeechSynthesisRuntimeUnavailable,
+    synthesize_with_voice,
+    synthesize_vietnamese,
 )
 
 DEFAULT_DB = Path(__file__).resolve().parent / "data" / "eve.sqlite3"
@@ -143,6 +153,7 @@ class Database:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA secure_delete = ON")
         try:
             with connection:
                 yield connection
@@ -252,7 +263,7 @@ def _validate_text(value: object, field: str, minimum: int, maximum: int) -> str
 
 class EveHandler(BaseHTTPRequestHandler):
     database: Database
-    server_version = "EVE-Local/1.0"
+    server_version = "EVE-Local/2.0"
     sys_version = ""
 
     def log_message(self, format: str, *args: object) -> None:
@@ -272,12 +283,22 @@ class EveHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json(self) -> dict:
+    def _send_wav(self, status: HTTPStatus, audio: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(audio)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(audio)
+
+    def _read_json(self, maximum: int = MAX_BODY_BYTES) -> dict:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as exc:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid content length.") from exc
-        if length < 1 or length > MAX_BODY_BYTES:
+        if length < 1 or length > maximum:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Request body is empty or too large.")
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise ApiError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json.")
@@ -308,12 +329,34 @@ class EveHandler(BaseHTTPRequestHandler):
         except ApiError as exc:
             self._send_json(exc.status, {"error": exc.message})
 
+    def _handle_wav(self, action) -> None:
+        try:
+            status, audio = action()
+            self._send_wav(status, audio)
+        except ApiError as exc:
+            self._send_json(exc.status, {"error": exc.message})
+
     def do_GET(self) -> None:
-        self._handle(self._get)
+        path = urlparse(self.path).path
+        if path.startswith("/api/v2/chat/parent/audio/"):
+            self._handle_wav(lambda: self._chat_audio(path.rsplit("/", 1)[-1]))
+        elif path.startswith("/api/v2/"):
+            self._handle(self._workspace)
+        else:
+            self._handle(self._get)
 
     def do_POST(self) -> None:
-        if urlparse(self.path).path == "/api/speech/transcribe":
+        path = urlparse(self.path).path
+        if path == "/api/v2/speech/transcribe":
+            self._handle(lambda: self._device_speech(self._transcribe))
+        elif path == "/api/v2/speech/synthesize":
+            self._handle_wav(lambda: self._device_speech(self._synthesize))
+        elif path.startswith("/api/v2/"):
+            self._handle(self._workspace)
+        elif path == "/api/speech/transcribe":
             self._handle(self._transcribe)
+        elif path == "/api/speech/synthesize":
+            self._handle_wav(self._synthesize)
         else:
             self._handle(self._post)
 
@@ -322,6 +365,41 @@ class EveHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         self._handle(self._delete)
+
+    def _check_workspace_origin(self) -> None:
+        if self.client_address[0] not in {"127.0.0.1", "::1"} or not same_origin(self.headers):
+            raise ApiError(HTTPStatus.FORBIDDEN, "EVE chỉ nhận truy cập từ ứng dụng trên thiết bị này.")
+
+    def _device_speech(self, action):
+        self._check_workspace_origin()
+        return action(require_user=False)
+
+    def _chat_audio(self, identifier):
+        self._check_workspace_origin()
+        try:
+            return HTTPStatus.OK, self.server.workspace.chat.audio(identifier, self.headers.get("X-Eve-Parent"))
+        except (WorkspaceError, ChatError) as exc:
+            raise ApiError(exc.status, str(exc)) from exc
+
+    def _workspace(self):
+        self._check_workspace_origin()
+        url = urlparse(self.path)
+        path = url.path.removeprefix("/api/v2/")
+        if path == "speech/availability" and self.command == "GET":
+            return HTTPStatus.OK, speech_availability(), None
+        max_size = {"parent/card": 280_000, "chat/turn": 390_000}.get(path, MAX_BODY_BYTES)
+        body = self._read_json(max_size) if self.command == "POST" else {}
+        try:
+            dispatch = self.server.workspace.dispatch
+            if path.startswith("chat/"):
+                dispatch = self.server.workspace.chat.dispatch
+                path = path.removeprefix("chat/")
+            payload = dispatch(self.command, path, parse_qs(url.query), body, self.headers.get("X-Eve-Parent"))
+        except (WorkspaceError, ChatError) as exc:
+            return exc.status, {"error": str(exc), **exc.details}, None
+        except sqlite3.Error:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Không thể đọc hoặc lưu dữ liệu EVE lúc này.") from None
+        return HTTPStatus.OK, payload, None
 
     def _get(self):
         path = urlparse(self.path).path
@@ -523,8 +601,9 @@ class EveHandler(BaseHTTPRequestHandler):
             return HTTPStatus.CREATED, {"ok": True}, None
         raise ApiError(HTTPStatus.NOT_FOUND, "Endpoint not found.")
 
-    def _transcribe(self):
-        user = self._require_user()
+    def _transcribe(self, require_user=True):
+        if require_user:
+            self._require_user()
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "audio/wav":
             raise ApiError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Audio must be sent as WAV.")
@@ -554,6 +633,37 @@ class EveHandler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, message) from exc
 
         return HTTPStatus.OK, {"text": text}, None
+
+    def _synthesize(self, require_user=True):
+        if require_user:
+            self._require_user()
+        body = self._read_json()
+        text = _validate_text(body.get("text"), "text", 1, 500)
+        language = body.get("language", "vi") if not require_user else "vi"
+        if language not in ("vi", "en"):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Choose Vietnamese or English.")
+        try:
+            if language == "en":
+                model = ROOT / "backend" / "models" / "piper" / "en_US-ljspeech-medium.onnx"
+                audio = synthesize_with_voice(text, Path(os.getenv("EVE_PIPER_MODEL_EN", str(model))))
+            else:
+                audio = synthesize_vietnamese(text)
+        except SpeechSynthesisRuntimeUnavailable as exc:
+            raise ApiError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "Chưa khởi động được giọng đọc tiếng Việt. Hãy kiểm tra cài đặt Piper, Node.js và chạy npm ci trong thư mục frontend.",
+            ) from exc
+        except SpeechSynthesisModelUnavailable as exc:
+            raise ApiError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "Chưa cài model giọng đọc tiếng Việt. Phụ huynh hãy chạy scripts/setup_tts_voice.ps1.",
+            ) from exc
+        except SpeechSynthesisError as exc:
+            raise ApiError(
+                HTTPStatus.BAD_GATEWAY,
+                "EVE chưa tạo được giọng đọc tiếng Việt. Hãy thử lại.",
+            ) from exc
+        return HTTPStatus.OK, audio
 
     def _patch(self):
         path = urlparse(self.path).path
@@ -635,6 +745,7 @@ class EveServer(ThreadingHTTPServer):
     def __init__(self, address, handler, database: Database):
         super().__init__(address, handler)
         handler.database = database
+        self.workspace = Workspace(database)
 
 
 def main() -> None:

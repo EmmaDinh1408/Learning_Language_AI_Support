@@ -7,11 +7,10 @@ export type Activity = { id: string; vi: string; en: string; cardId: string | nu
 export type ActivityKind = "aac" | "practice" | "scenario";
 export type Outcome = "matched" | "other" | "unavailable";
 export type DayCounts = Record<ActivityKind, number>;
-export type DeviceState = { name: string | null; settings: Settings; cards: Card[]; schedule: Activity[]; branchEnabled: boolean };
+export type DeviceState = { name: string | null; settings: Settings; cards: Card[]; schedule: Activity[]; branchEnabled: boolean; connected: boolean };
 export type ParentState = DeviceState & {
   history: boolean;
   ai: boolean;
-  connected: boolean;
   canConnect: boolean;
   days: Record<string, DayCounts>;
 };

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, RotateCcw, Square, Volume2 } from "lucide-react";
+import { Bot, Mic, RotateCcw, Square, Volume2 } from "lucide-react";
 import { api, type Language } from "./api";
 import { startMicrophone } from "./deviceAudio";
 import { device, post } from "./deviceApi";
@@ -102,13 +102,16 @@ export function VoiceChat({ language, session, remember, speak, replay, stopVoic
       }
     }
   };
-  return <section className="v2-panel v2-practice">
+  return <section className="v2-panel v2-practice v2-voice">
     <h1>{vi ? "Nói chuyện với EVE" : "Talk with EVE"}</h1>
-    <p role="status">{phase === "recording" ? vi ? "EVE đang nghe…" : "EVE is listening…" :
+    <div className="v2-voice-stage">
+      <span className="v2-voice-mascot"><Bot aria-hidden="true" /></span>
+      <p role="status">{phase === "recording" ? vi ? "EVE đang nghe…" : "EVE is listening…" :
       phase === "thinking" ? vi ? "EVE đang suy nghĩ…" : "EVE is thinking…" :
       phase === "opening" ? vi ? "Đang mở micro…" : "Opening microphone…" :
       message || (supported === false ? vi ? "Nhận dạng cục bộ chưa có trên máy." : "Local speech recognition is unavailable." :
         vi ? "Chạm micro để nói với EVE." : "Tap the microphone to talk.")}</p>
+    </div>
     <div className="v2-actions">
       <button className="v2-primary" type="button" disabled={!supported || phase === "opening" || phase === "thinking"}
         onClick={() => phase === "recording" ? void finish() : void start()}>

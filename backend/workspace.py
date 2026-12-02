@@ -91,6 +91,7 @@ class Workspace:
     def __init__(self, database):
         self.database = database
         self.account = ScenarioAccount()
+        self.account_generation = 0
         with database.connect() as connection:
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS device_profile (
@@ -125,6 +126,32 @@ class Workspace:
         require(row is not None, "Hãy thiết lập hồ sơ trước.", 409)
         return row
 
+    def authorize_parent(self, pin, name=None):
+        pin = pin_value(pin)
+        now = int(time.time())
+        salt = secrets.token_bytes(16)
+        verifier = pin_hash(pin, salt)
+        token = secrets.token_urlsafe(32)
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = self._row(connection)
+            if row is None:
+                child_name = label(name, maximum=30)
+                connection.execute(
+                    """INSERT INTO device_profile (id, name, salt, verifier, gate_hash, gate_until, settings, schedule)
+                    VALUES (1, ?, ?, ?, ?, ?, ?, ?)""",
+                    (child_name, salt, verifier, hashlib.sha256(token.encode()).hexdigest(), now + 300,
+                     json.dumps(DEFAULT_PREFERENCES), json.dumps(INITIAL_SCHEDULE)),
+                )
+            else:
+                connection.execute(
+                    """UPDATE device_profile
+                    SET salt = ?, verifier = ?, failures = 0, locked_until = 0, gate_hash = ?, gate_until = ?
+                    WHERE id = 1""",
+                    (salt, verifier, hashlib.sha256(token.encode()).hexdigest(), now + 300),
+                )
+        return {"token": token}
+
     @staticmethod
     def _parent(row, token, now):
         recorded = row["gate_hash"] if row else None
@@ -133,8 +160,10 @@ class Workspace:
                 "Góc phụ huynh đã khóa. Hãy nhập lại PIN.", 403)
 
     def _snapshot(self, connection, row, day, parent=False):
+        connected = self.account.session is not None
         if not row:
-            return {"name": None, "settings": DEFAULT_PREFERENCES, "cards": [], "schedule": [], "branchEnabled": False}
+            return {"name": None, "settings": DEFAULT_PREFERENCES, "cards": [], "schedule": [],
+                    "branchEnabled": False, "connected": connected}
         marks = {
             mark["item_id"] for mark in connection.execute(
                 "SELECT item_id FROM device_marks WHERE profile_id = 1 AND local_day = ?", (day.isoformat(),)
@@ -146,7 +175,7 @@ class Workspace:
             "name": row["name"], "settings": json.loads(row["settings"]),
             "cards": [card for card in cards if parent or not card.get("hidden")],
             "schedule": [{**item, "done": item["id"] in marks} for item in schedule if parent or not item.get("hidden")],
-            "branchEnabled": bool(row["ai"] and self.account.session),
+            "branchEnabled": bool(row["ai"] and connected), "connected": connected,
         }
 
     def _unlock(self, connection, row, body, now):
@@ -177,15 +206,17 @@ class Workspace:
         now = int(time.time())
         if path == "branch" and method == "POST":
             return self._branch(body)
-        if path == "parent/connect" and method == "POST":
-            return self._connect(body, token, now)
+        if path in ("account/login", "parent/connect") and method == "POST":
+            return self._connect(body, token, require_pin=path == "parent/connect")
         if path == "parent/erase" and method == "POST":
             return self._erase(body, token, now)
-        if path == "parent/disconnect" and method == "POST":
+        if path in ("account/logout", "parent/disconnect") and method == "POST":
             with self.database.connect() as connection:
                 connection.execute("BEGIN IMMEDIATE")
-                self._parent(self._row(connection), token, now)
+                if path == "parent/disconnect":
+                    self._parent(self._row(connection), token, now)
                 connection.execute("UPDATE device_profile SET ai = 0, account_revision = account_revision + 1 WHERE id = 1")
+                self.account_generation += 1
                 session = self.account.detach()
             self.account.remote_logout(session)
             return {"ok": True}
@@ -237,7 +268,7 @@ class Workspace:
         return {
             **self._snapshot(connection, row, day, parent=True),
             "history": bool(row["history"]), "ai": bool(row["ai"] and self.account.session),
-            "connected": self.account.session is not None, "canConnect": self.account.configured, "days": days,
+            "canConnect": self.account.configured, "days": days,
         }
 
     @staticmethod
@@ -306,7 +337,7 @@ class Workspace:
             require(scope in ("history", "all"), "Phạm vi xóa không hợp lệ.")
             if scope == "all":
                 connection.execute("DELETE FROM device_profile WHERE id = 1")
-                connection.commit()
+                self.account_generation += 1
                 session = self.account.detach()
             else:
                 connection.execute("DELETE FROM device_events WHERE profile_id = 1")
@@ -367,25 +398,33 @@ class Workspace:
         else:
             connection.execute("UPDATE device_profile SET schedule = ? WHERE id = 1", (json.dumps(items),))
 
-    def _connect(self, body, token, now):
+    def _connect(self, body, token, *, require_pin):
         email = label(body.get("email"), maximum=254)
         password = body.get("password")
         require(isinstance(password, str) and 1 <= len(password) <= 200, "Mật khẩu không hợp lệ.")
         with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             row = self._row(connection)
-            self._parent(row, token, now)
-            revision, salt = row["account_revision"], row["salt"]
+            if require_pin:
+                self._parent(row, token, int(time.time()))
+            generation = self.account_generation
+            revision = (row["account_revision"], row["salt"]) if row else None
         try:
             session = self.account.login(email, password)
         except ScenarioServiceError as exc:
+            if exc.status in (400, 401):
+                raise WorkspaceError(401, "Email hoặc mật khẩu không đúng.") from exc
             raise WorkspaceError(exc.status, str(exc)) from exc
         try:
             with self.database.connect() as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 row = self._row(connection)
-                self._parent(row, token, int(time.time()))
-                require(row["account_revision"] == revision and row["salt"] == salt, "Kết nối đã bị hủy.", 409)
+                if require_pin:
+                    self._parent(row, token, int(time.time()))
+                current_revision = (row["account_revision"], row["salt"]) if row else None
+                require(self.account_generation == generation and current_revision == revision, "Kết nối đã bị hủy.", 409)
                 connection.execute("UPDATE device_profile SET ai = 0, account_revision = account_revision + 1 WHERE id = 1")
+                self.account_generation += 1
                 previous = self.account.replace(session)
         except WorkspaceError:
             self.account.remote_logout(session)

@@ -135,11 +135,13 @@ function Logo() {
   );
 }
 
-function AuthScreen({
+export function AuthScreen({
   onAuth,
+  onGuest,
   serverError,
 }: {
   onAuth: (user: Account) => void;
+  onGuest?: () => void;
   serverError?: string;
 }) {
   const [tab, setTab] = useState<"login" | "register">("login");
@@ -315,6 +317,11 @@ function AuthScreen({
             <button className="primary auth-submit" type="submit" disabled={busy}>
               {busy ? "Đang xử lý…" : tab === "login" ? "Đăng nhập" : "Tạo tài khoản"}
             </button>
+            {onGuest && (
+              <button className="primary auth-submit" type="button" onClick={onGuest} disabled={busy}>
+                Tiếp tục với vai trò trẻ (chỉ bảng thẻ)
+              </button>
+            )}
             <p className="terms">
               Dữ liệu được lưu trên máy này. Không gửi âm thanh của bé đến dịch vụ bên ngoài.
             </p>

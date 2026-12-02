@@ -68,14 +68,15 @@ export function ChatHistory({ token, replay, close }: { token: string; replay: (
       onChange={(event) => patch({ saveHistory: event.target.checked })} />Lưu chữ, giọng bé và sở thích trên máy</label>
     <label className="v2-toggle"><input type="checkbox" disabled={busy || (!snapshot.cloudSync && !snapshot.canSync)} checked={snapshot.cloudSync}
       onChange={(event) => patch({ cloudSync: event.target.checked })} />Đồng bộ bản ghi và ghi nhớ lên tài khoản phụ huynh</label>
-    {!snapshot.canSync && <p>Kết nối tài khoản trong Quyền riêng tư để đồng bộ.</p>}
+    {!snapshot.canSync && <p>Đăng nhập trong Quyền riêng tư để đồng bộ.</p>}
     <label className="v2-toggle"><input type="checkbox" disabled={busy || !snapshot.canOnline} checked={snapshot.onlineAi}
       onChange={(event) => patch({ onlineAi: event.target.checked })} />Cho phép AI trực tuyến xử lý văn bản hội thoại</label>
     <p>AI trực tuyến dùng bản chữ, ngữ cảnh gần đây và sở thích liên quan để trả lời. Bản ghi giọng bé đồng bộ qua tùy chọn lưu trữ ở trên.</p>
     {snapshot.cloudSync && <button type="button" disabled={busy} onClick={() => void run(async () => {
       const result = await post<{ status: string }>("chat/sync");
       setNotice(result.status === "synced" ? "Đã kiểm tra đồng bộ. Những lượt còn lại sẽ tiếp tục được gửi." :
-        result.status === "signin" ? "Kết nối lại tài khoản để đồng bộ." : "Dữ liệu sẽ đồng bộ khi kết nối sẵn sàng.");
+        result.status === "signin" || result.status === "off" ? "Đăng nhập lại bằng tài khoản đã liên kết để đồng bộ."
+          : "Dữ liệu sẽ đồng bộ khi kết nối sẵn sàng.");
     })}>Đồng bộ ngay</button>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}

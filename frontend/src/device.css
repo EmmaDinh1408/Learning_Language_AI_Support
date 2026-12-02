@@ -1,7 +1,25 @@
+.v2-shell,
+.v2-dialog {
+  --eve-canvas: #f3f8fc;
+  --eve-surface: #fff;
+  --eve-header: #fcfeff;
+  --eve-text: #24394c;
+  --eve-muted: #496476;
+  --eve-border: #859fac;
+  --eve-divider: #d8e6ee;
+  --eve-selected: #d9edff;
+  --eve-focus: #235d92;
+  --eve-mint: #d6f1df;
+  --eve-blue: #d9f1fb;
+  --eve-vanilla: #fff0bf;
+  --eve-lavender: #eee3fb;
+  --eve-shadow: 0 12px 28px rgb(52 91 126 / 8%);
+  color: var(--eve-text);
+}
+
 .v2-shell {
   min-height: 100vh;
-  background: #f4f8f5;
-  color: #17362d;
+  background: radial-gradient(ellipse at 18% 0%, #e9f5ff, transparent 36rem), var(--eve-canvas);
   font-size: 1rem;
   line-height: 1.5;
 }
@@ -30,10 +48,10 @@
   min-width: 48px;
   min-height: 48px;
   padding: 0.55rem 0.8rem;
-  border: 1px solid #638276;
+  border: 1px solid var(--eve-border);
   border-radius: 0.8rem;
-  background: #fff;
-  color: #17362d;
+  background: var(--eve-surface);
+  color: var(--eve-text);
   font: inherit;
   font-weight: 650;
   overflow-wrap: anywhere;
@@ -46,16 +64,33 @@
 .v2-shell select:focus-visible,
 .v2-dialog input:focus-visible,
 .v2-shell a:focus-visible {
-  outline: 3px solid #196ab1;
+  outline: 3px solid var(--eve-focus);
   outline-offset: 2px;
 }
 
-.v2-shell button:disabled,
-.v2-dialog button:disabled { cursor: default; opacity: 0.65; }
 .v2-shell button[aria-current="page"],
-.v2-shell button[aria-pressed="true"],
+.v2-shell button[aria-pressed="true"] {
+  background: var(--eve-selected);
+  border-color: var(--eve-focus);
+  color: var(--eve-focus);
+}
 .v2-shell .v2-primary,
-.v2-dialog .v2-primary { background: #215d4b; border-color: #215d4b; color: white; }
+.v2-dialog .v2-primary {
+  background: #c4e4ff;
+  border-color: #609ac6;
+  color: #173f66;
+}
+.v2-shell .v2-sentence .v2-primary {
+  background: #a9e6ba;
+  border-color: #559269;
+  color: #173f2a;
+}
+.v2-shell button:disabled,
+.v2-dialog button:disabled {
+  border-color: var(--eve-divider);
+  color: var(--eve-muted);
+  cursor: default;
+}
 .v2-shell button svg,
 .v2-dialog button svg { flex-shrink: 0; width: 1.2rem; height: 1.2rem; }
 
@@ -73,27 +108,82 @@
 .v2-header {
   justify-content: space-between;
   padding: 0.8rem max(1rem, calc((100% - 64rem) / 2));
-  border-bottom: 1px solid #abc2b7;
-  background: white;
+  border-bottom: 1px solid var(--eve-divider);
+  background: var(--eve-header);
 }
 
-.v2-brand { font-size: 1.25rem; font-weight: 750; color: inherit; text-decoration: none; }
+.v2-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.3rem;
+  font-weight: 800;
+  color: var(--eve-focus);
+  text-decoration: none;
+}
+.v2-brand svg {
+  width: 2rem;
+  height: 2rem;
+  padding: 0.35rem;
+  border-radius: 0.65rem;
+  background: var(--eve-selected);
+}
+.v2-profile-name {
+  max-width: 12rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.7rem;
+  background: var(--eve-vanilla);
+  overflow-wrap: anywhere;
+}
+.v2-language-picker { display: flex; gap: 0.3rem; }
 .v2-main,
 .v2-navigation { width: min(64rem, 100%); margin-inline: auto; padding: 0.75rem 1rem; }
-.v2-navigation { padding-top: 1rem; }
-.v2-navigation button,
+.v2-navigation {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding-top: 1rem;
+}
+.v2-shell .v2-navigation button { min-width: 0; min-height: 58px; border-color: var(--eve-divider); }
+.v2-shell .v2-navigation button[aria-current="page"] { border-color: #609ac6; }
 .v2-child-content button { min-width: 64px; min-height: 64px; }
 
 .v2-panel {
   padding: clamp(0.7rem, 3vw, 1.4rem);
   margin-block: 0.75rem;
-  border: 1px solid #b7cabf;
-  border-radius: 1rem;
-  background: white;
+  border: 1px solid var(--eve-divider);
+  border-radius: 1.25rem;
+  background: var(--eve-surface);
+  box-shadow: var(--eve-shadow);
 }
+.v2-board .v2-kicker {
+  margin-bottom: 0;
+  color: var(--eve-focus);
+  font-size: 0.8rem;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.v2-kicker + h1 { margin-top: 0.2em; }
+.v2-sentence { border-left: 4px solid #7cc698; }
 .v2-sentence-title { display: flex; gap: 1rem; justify-content: space-between; align-items: center; }
 .v2-sentence-title h2 { margin: 0; }
-.v2-sentence p { overflow-wrap: anywhere; }
+.v2-sentence-title span { color: var(--eve-muted); }
+.v2-sentence-words {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-height: 3rem;
+  margin-block: 0.65rem;
+  color: var(--eve-muted);
+  overflow-wrap: anywhere;
+}
+.v2-sentence-words span {
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.6rem;
+  background: var(--eve-word-color);
+  color: var(--eve-text);
+}
 .v2-topics { margin-block: 0.8rem; }
 
 .v2-card-grid,
@@ -106,14 +196,26 @@
   min-height: 7rem;
   justify-content: center;
   text-align: center;
-  background: #eef7f2;
+  background: var(--eve-word-color, var(--eve-mint));
+  border-color: transparent;
+  border-radius: 1rem;
 }
-.v2-shell .v2-card.word-verb { background: #ebf3fc; }
-.v2-shell .v2-card.word-feeling { background: #fbf1df; }
-.v2-shell .v2-card.word-pronoun { background: #f1ecfa; }
+.v2-shell .v2-card:hover:not(:disabled) { border-color: var(--eve-border); }
+.v2-shell .word-noun { --eve-word-color: var(--eve-vanilla); }
+.v2-shell .word-verb { --eve-word-color: var(--eve-mint); }
+.v2-shell .word-feeling { --eve-word-color: var(--eve-blue); }
+.v2-shell .word-pronoun { --eve-word-color: var(--eve-lavender); }
 .v2-shell .v2-card svg,
 .v2-sample svg { width: 2.3rem; height: 2.3rem; }
-.v2-card-image { width: 3rem; height: 3rem; object-fit: cover; border-radius: 0.35rem; }
+.v2-card-image {
+  display: block;
+  width: 3rem;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 0.5rem;
+}
+.v2-card .v2-card-image,
+.v2-sample .v2-card-image { width: min(100%, clamp(4.5rem, 14vw, 7rem)); }
 .v2-sample { display: flex; gap: 1rem; align-items: center; padding-block: 0.9rem; }
 
 .v2-dialog {
@@ -124,13 +226,51 @@
   width: min(28rem, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);
   overflow: auto;
-  border: 1px solid #638276;
+  border: 1px solid var(--eve-border);
   border-radius: 1rem;
-  background: white;
-  color: #17362d;
+  background: var(--eve-surface);
+  color: var(--eve-text);
 }
-.v2-dialog::backdrop { background: #122a23aa; }
+.v2-dialog::backdrop { background: rgb(48 52 75 / 34%); }
 .v2-form { max-width: 34rem; margin-block: 0.8rem; }
+.v2-account-page { background: linear-gradient(145deg, #e2f2ff, #f4faff 48%, #e1f5e9); }
+.v2-account-main { padding-block: clamp(1.2rem, 5vw, 4rem); }
+.v2-account-card { max-width: 31rem; margin-inline: auto; padding: clamp(1.1rem, 4vw, 2rem); }
+.v2-account-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 1rem;
+  background: var(--eve-selected);
+  color: var(--eve-focus);
+}
+.v2-account-card > p { color: var(--eve-muted); }
+.v2-sign-in-form .v2-primary { width: 100%; margin-top: 0.5rem; }
+.v2-voice-stage {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.75rem;
+  min-height: 12rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--eve-divider);
+  border-radius: 1rem;
+  background: linear-gradient(145deg, var(--eve-blue), #f2fbfa);
+  text-align: center;
+}
+.v2-voice-stage p { margin: 0; }
+.v2-voice-mascot {
+  display: grid;
+  place-items: center;
+  width: 5rem;
+  height: 5rem;
+  border-radius: 1.6rem;
+  background: var(--eve-selected);
+  color: var(--eve-focus);
+}
+.v2-voice-mascot svg { width: 3.4rem; height: 3.4rem; stroke-width: 1.55; }
 .v2-shell label,
 .v2-dialog label { display: grid; max-width: 32rem; gap: 0.35rem; margin-block: 0.75rem; }
 .v2-shell input:not([type="checkbox"]),
@@ -140,27 +280,38 @@
   min-width: 0;
   width: 100%;
   padding: 0.5rem;
-  border: 1px solid #638276;
+  border: 1px solid var(--eve-border);
   border-radius: 0.5rem;
-  background: #fff;
+  background: var(--eve-surface);
   color: inherit;
   font: inherit;
 }
 .v2-shell label.v2-toggle { display: flex; align-items: center; min-height: 48px; gap: 0.65rem; }
-.v2-toggle input { width: 1.35rem; height: 1.35rem; accent-color: #215d4b; }
+.v2-toggle input { width: 1.35rem; height: 1.35rem; accent-color: var(--eve-focus); }
 .v2-list { list-style: none; padding: 0; }
-.v2-list li { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; padding-block: 0.55rem; border-bottom: 1px solid #b7cabf; }
+.v2-list li { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; padding-block: 0.55rem; border-bottom: 1px solid var(--eve-divider); }
 .v2-list li > svg { width: 1.6rem; }
 .v2-list li strong { flex: 1; min-width: 6rem; overflow-wrap: anywhere; }
 .v2-table-wrap { overflow-x: auto; }
 .v2-table-wrap table { border-collapse: collapse; }
 .v2-table-wrap th,
-.v2-table-wrap td { padding: 0.45rem; border-bottom: 1px solid #b7cabf; }
-.v2-message { padding: 0.7rem; background: #e6f2ff; border-radius: 0.5rem; }
+.v2-table-wrap td { padding: 0.45rem; border-bottom: 1px solid var(--eve-divider); }
+.v2-message { padding: 0.7rem; background: var(--eve-blue); border-radius: 0.5rem; }
 .v2-chat-turns { list-style: none; padding: 0; }
-.v2-chat-turns li { overflow-wrap: anywhere; padding-block: 0.45rem; border-bottom: 1px solid #b7cabf; }
+.v2-chat-turns li { overflow-wrap: anywhere; padding-block: 0.45rem; border-bottom: 1px solid var(--eve-divider); }
 
 @media (max-width: 36em) {
+  .v2-header-actions { flex: 1; justify-content: flex-end; gap: 0.4rem; }
+  .v2-header-actions .v2-language-picker { order: 1; flex-basis: 100%; justify-content: flex-end; }
+  .v2-header-actions .v2-parent-entry span { display: none; }
+  .v2-profile-name { max-width: 5rem; font-size: 0.85rem; }
+  .v2-navigation { gap: 0.25rem; }
+  .v2-shell .v2-navigation button {
+    flex-direction: column;
+    padding: 0.4rem 0.15rem;
+    font-size: 0.73rem;
+    line-height: 1.15;
+  }
   .v2-card-grid.v2-columns-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

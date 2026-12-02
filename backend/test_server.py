@@ -11,7 +11,8 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from backend.server import Database, EveHandler, EveServer
+from backend.server import ApiError, Database, EveHandler, EveServer
+from backend.scenario_account import Session
 from model.ollama_partner import OllamaModelMissing
 from model.speech_recognition import SpeechRuntimeUnavailable
 from model.speech_synthesis import SpeechSynthesisRuntimeUnavailable
@@ -22,7 +23,12 @@ class ApiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp_dir = tempfile.TemporaryDirectory()
         database = Database(Path(cls.temp_dir.name) / "eve-test.sqlite3")
+        cls.database = database
         cls.server = EveServer(("127.0.0.1", 0), EveHandler, database)
+        cls.server.identity.url = ""
+        cls.server.identity.key = ""
+        cls.server.workspace.account.url = ""
+        cls.server.workspace.account.key = ""
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base_url = "http://127.0.0.1:{}".format(cls.server.server_address[1])
@@ -265,6 +271,133 @@ class ApiTests(unittest.TestCase):
     def test_parent_gate_rechecks_authenticated_parent_password(self):
         self.assertEqual(self.request("/api/auth/verify", {"password": "safe-password-123"})[0], 200)
         self.assertEqual(self.request("/api/auth/verify", {"password": "wrong-password"})[0], 401)
+
+    def test_account_profile_and_password_can_be_managed(self):
+        status, profile = self.request("/api/profile", {
+            "name": "Parent Updated",
+            "childName": "Bo Updated",
+            "language": "en",
+        }, "PATCH")
+        self.assertEqual(status, 200)
+        self.assertEqual(profile["user"]["name"], "Parent Updated")
+        self.assertEqual(profile["user"]["childName"], "Bo Updated")
+        self.assertEqual(profile["user"]["language"], "en")
+
+        self.assertEqual(self.request("/api/auth/password", {
+            "currentPassword": "wrong-password",
+            "newPassword": "new-safe-password-456",
+        })[0], 401)
+        self.assertEqual(self.request("/api/auth/password", {
+            "currentPassword": "safe-password-123",
+            "newPassword": "new-safe-password-456",
+        })[0], 200)
+        self.assertEqual(self.request("/api/auth/verify", {"password": "new-safe-password-456"})[0], 200)
+
+    def test_shared_login_uses_supabase_identity_and_blocks_local_pin_bypass(self):
+        identity = self.server.identity
+        previous_url, previous_key = identity.url, identity.key
+        external_id = str(uuid.uuid4())
+        email = f"{uuid.uuid4().hex}@example.test"
+        session = Session("shared-access-token", external_id, "shared-refresh-token", {
+            "id": external_id,
+            "email": email,
+            "user_metadata": {"name": "Parent", "child_name": "Bo", "language": "vi"},
+        })
+        identity.url, identity.key = "https://project.example", "publishable-key"
+        try:
+            with patch.object(identity, "login", return_value=session), patch.object(identity, "remote_logout"):
+                status, response = self.request("/api/auth/login", {
+                    "email": email, "password": "shared-password-123",
+                })
+            self.assertEqual(status, 200)
+            self.assertEqual(response["user"]["authProvider"], "supabase")
+            stored = self.database.create_external_user(
+                external_id, email, "Updated parent", "Updated child", "en", "shared-password-123",
+            )
+            self.assertEqual(stored["id"], response["user"]["id"])
+            self.assertEqual(stored["name"], "Updated parent")
+            with self.assertRaises(ApiError):
+                self.database.create_external_user(
+                    str(uuid.uuid4()), email, "Other parent", "Other child", "vi", "shared-password-123",
+                )
+            self.assertEqual(self.request("/api/auth/session")[1]["user"]["email"], email)
+            with patch.object(identity, "parent_pin_status", return_value=True):
+                self.assertEqual(self.request("/api/auth/parent-pin/status"), (200, {
+                    "shared": True, "configured": True,
+                }))
+            with patch.object(identity, "update_user", return_value={}) as update_user:
+                status, profile = self.request("/api/profile", {
+                    "name": "Shared parent",
+                    "childName": "Shared child",
+                    "language": "en",
+                }, "PATCH")
+            self.assertEqual(status, 200)
+            self.assertEqual(profile["user"]["name"], "Shared parent")
+            update_user.assert_called_once_with(session, {"data": {
+                "name": "Shared parent", "child_name": "Shared child", "language": "en",
+            }})
+            with patch.object(identity, "login", return_value=session), \
+                    patch.object(identity, "remote_logout"), \
+                    patch.object(identity, "update_user", return_value={}) as update_user:
+                status, _ = self.request("/api/auth/password", {
+                    "currentPassword": "shared-password-123",
+                    "newPassword": "updated-password-456",
+                })
+            self.assertEqual(status, 200)
+            update_user.assert_called_once_with(session, {"password": "updated-password-456"})
+            self.assertEqual(self.request("/api/v2/unlock", {"pin": "123456"})[0], 403)
+            with patch.object(identity, "authorize_parent_pin", return_value={"ok": True}):
+                status, pin_response = self.request("/api/auth/parent-pin", {
+                    "pin": "246810", "confirmation": "246810", "childName": "Bo",
+                })
+            self.assertEqual(status, 200)
+            self.assertTrue(pin_response["token"])
+            identity.detach()
+            self.assertEqual(self.request("/api/cards")[0], 401)
+        finally:
+            identity.detach()
+            identity.url, identity.key = previous_url, previous_key
+            self.database.delete_all_sessions()
+            self.cookies.clear()
+            with self.database.connect() as connection:
+                connection.execute("DELETE FROM device_profile WHERE id = 1")
+
+    def test_external_identity_links_a_local_profile_only_with_its_existing_password(self):
+        email = f"{uuid.uuid4().hex}@example.test"
+        local = self.database.create_user("Old parent", email, "local-password-123", "Old child")
+        external_id = str(uuid.uuid4())
+        with self.assertRaises(ApiError):
+            self.database.create_external_user(
+                external_id, email, "Parent", "Child", "vi", "different-password-123",
+            )
+        linked = self.database.create_external_user(
+            external_id, email, "Parent", "Child", "vi", "local-password-123",
+        )
+        self.assertEqual(linked["id"], local["id"])
+        self.assertEqual(linked["authProvider"], "supabase")
+        with self.assertRaises(ApiError):
+            self.database.authenticate(email, "local-password-123")
+
+    def test_registration_rejects_wrong_local_password_before_creating_shared_account(self):
+        email = f"{uuid.uuid4().hex}@example.test"
+        self.database.create_user("Old parent", email, "local-password-123", "Old child")
+        identity = self.server.identity
+        previous_url, previous_key = identity.url, identity.key
+        identity.url, identity.key = "https://project.example", "publishable-key"
+        try:
+            with patch.object(identity, "register") as register:
+                status, response = self.request("/api/auth/register", {
+                    "email": email,
+                    "password": "different-password-456",
+                    "name": "New parent",
+                    "childName": "New child",
+                })
+            self.assertEqual(status, 409)
+            self.assertIn("mật khẩu hiện tại", response["error"])
+            register.assert_not_called()
+            self.assertEqual(self.database.authenticate(email, "local-password-123")["email"], email)
+        finally:
+            identity.url, identity.key = previous_url, previous_key
 
 
 if __name__ == "__main__":

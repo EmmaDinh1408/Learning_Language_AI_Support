@@ -11,7 +11,7 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from backend.server import Database, EveHandler, EveServer
+from backend.server import COOKIE_NAME, Database, EveHandler, EveServer
 from backend.workspace import CONTENT, Workspace
 from backend.scenario_account import ScenarioServiceError, Session
 from scripts.build_aac_clips import phrases
@@ -41,13 +41,22 @@ class DeviceApiTests(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(self.server.shutdown)
         self.origin = f"http://127.0.0.1:{self.server.server_port}"
+        user = self.database.create_user(
+            "Test parent",
+            f"{uuid.uuid4().hex}@example.test",
+            "safe-password-123",
+            "Test child",
+        )
+        self.auth_cookie = f"{COOKIE_NAME}={self.database.create_session(user['id'])}"
 
-    def request(self, path, body=None, token=None, **headers):
+    def request(self, path, body=None, token=None, authenticated=True, **headers):
         data = json.dumps(body).encode() if body is not None else None
         if body is not None:
             headers["Content-Type"] = "application/json"
         if token:
             headers["X-Eve-Parent"] = token
+        if authenticated:
+            headers["Cookie"] = self.auth_cookie
         req = urllib.request.Request(self.origin + "/api/v2/" + path, data=data, headers=headers)
         try:
             response = urllib.request.urlopen(req, timeout=5)
@@ -63,12 +72,22 @@ class DeviceApiTests(unittest.TestCase):
         return result["token"]
 
     def test_guest_works_without_session_and_profile_can_only_be_created_once(self):
-        self.assertIsNone(self.request(f"state?day={DAY}")[1]["name"])
+        guest_state = self.request(f"state?day={DAY}", authenticated=False)[1]
+        self.assertIsNone(guest_state["name"])
+        self.assertEqual(self.request("setup", {"name": "x" * 31, "pin": PIN, "confirmation": PIN}, authenticated=False)[0], 401)
+        self.assertEqual(self.request("unlock", {"pin": PIN}, authenticated=False)[0], 401)
+        self.assertEqual(self.request("chat/parent", authenticated=False)[0], 401)
+        self.assertEqual(self.request("mark", {"id": "wake", "done": True, "day": DAY}, authenticated=False)[0], 401)
+        self.assertEqual(self.request("event", {
+            "id": str(uuid.uuid4()), "kind": "practice", "day": DAY, "outcome": "matched",
+        }, authenticated=False)[0], 401)
         self.assertEqual(self.request("setup", {"name": "x" * 31, "pin": PIN, "confirmation": PIN})[0], 400)
         self.assertEqual(self.request("setup", {"name": "Bin", "pin": PIN, "confirmation": "111111"})[0], 400)
         self.setup_profile()
         self.assertEqual(self.request("setup", {"name": "An", "pin": PIN, "confirmation": PIN})[0], 409)
-        self.assertEqual(self.request(f"state?day={DAY}")[1]["name"], "Bin")
+        guest_state = self.request(f"state?day={DAY}", authenticated=False)[1]
+        self.assertIsNone(guest_state["name"])
+        self.assertFalse(guest_state["schedule"])
         self.assertEqual(self.request("setup", {}, Origin="http://other.test")[0], 403)
 
     def test_gate_lockout_persists_after_restart_and_expired_tokens_are_rejected(self):
@@ -88,6 +107,14 @@ class DeviceApiTests(unittest.TestCase):
             self.assertEqual(self.request("parent/touch", {}, renewed)[0], 200)
         with patch("backend.workspace.time.time", return_value=431):
             self.assertEqual(self.request("parent/touch", {}, renewed)[0], 403)
+
+    def test_cloud_authorization_synchronizes_the_pin_for_parent_access(self):
+        granted = self.server.workspace.authorize_parent(PIN, "Bin")
+        self.assertEqual(self.request(f"parent/state?day={DAY}", token=granted["token"])[0], 200)
+
+        updated = self.server.workspace.authorize_parent("246810")
+        self.assertEqual(self.request("unlock", {"pin": PIN})[0], 403)
+        self.assertEqual(self.request(f"parent/state?day={DAY}", token=updated["token"])[0], 200)
 
     def test_settings_and_invalid_photo_do_not_overwrite_existing_card(self):
         gate = self.setup_profile()
@@ -176,6 +203,81 @@ class DeviceApiTests(unittest.TestCase):
             self.assertIsNone(self.request("branch", choice)[1]["branchId"])
         self.assertFalse(self.request(f"parent/state?day={DAY}", token=gate)[1]["connected"])
 
+    def test_header_account_status_follows_sign_in_and_sign_out(self):
+        state_path = f"state?day={DAY}"
+        self.assertFalse(self.request(state_path)[1]["connected"])
+        gate = self.setup_profile()
+        credentials = {"email": "demo@example.test", "password": "example"}
+        session = Session("access", str(uuid.uuid4()), "refresh")
+        account = self.server.workspace.account
+        self.assertEqual(self.request("parent/connect", credentials)[0], 403)
+        with patch.object(account, "login", return_value=session):
+            self.assertEqual(self.request("parent/connect", credentials, gate)[0], 200)
+        state = self.request(state_path)[1]
+        self.assertTrue(state["connected"])
+        self.assertNotIn(session.access_token, json.dumps(state))
+        self.assertNotIn(credentials["email"], json.dumps(state))
+        self.assertEqual(self.request("parent/disconnect", {})[0], 403)
+        with patch.object(account, "remote_logout") as logout:
+            self.assertEqual(self.request("parent/disconnect", {}, gate)[0], 200)
+            logout.assert_called_once_with(session)
+        state = self.request(state_path)[1]
+        self.assertFalse(state["connected"])
+        self.assertEqual(state["name"], "Bin")
+
+    def test_account_login_uses_credentials_before_profile_setup(self):
+        credentials = {"email": "demo@example.test", "password": "example"}
+        account = self.server.workspace.account
+        session = Session("access", str(uuid.uuid4()), "refresh")
+        state_path = f"state?day={DAY}"
+        with patch.object(account, "login", return_value=session) as login:
+            self.assertEqual(self.request("account/login", credentials, Origin="http://other.test")[0], 403)
+            login.assert_not_called()
+            self.assertEqual(self.request("account/login", credentials)[0], 200)
+            login.assert_called_once_with(credentials["email"], credentials["password"])
+        state = self.request(state_path)[1]
+        self.assertTrue(state["connected"])
+        self.assertIsNone(state["name"])
+        self.assertNotIn(session.access_token, json.dumps(state))
+        self.assertEqual(self.request(f"parent/state?day={DAY}")[0], 403)
+        self.assertEqual(self.request("chat/parent")[0], 403)
+        gate = self.setup_profile()
+        self.assertTrue(self.request(f"parent/state?day={DAY}", token=gate)[1]["connected"])
+        with patch.object(account, "remote_logout") as logout:
+            self.assertEqual(self.request("account/logout", {})[0], 200)
+            logout.assert_called_once_with(session)
+        with patch.object(account, "login", side_effect=ScenarioServiceError(400, "Invalid credentials")):
+            status, result = self.request("account/login", credentials)
+        self.assertEqual(status, 401)
+        self.assertEqual(result["error"], "Email hoặc mật khẩu không đúng.")
+        self.assertFalse(self.request(state_path)[1]["connected"])
+
+    def test_logout_cancels_in_flight_login_without_profile(self):
+        started, release = threading.Event(), threading.Event()
+        session = Session("access")
+        results = []
+
+        def delayed_login(*_arguments):
+            started.set()
+            if not release.wait(3):
+                raise RuntimeError("Timed out waiting to release login")
+            return session
+
+        account = self.server.workspace.account
+        credentials = {"email": "demo@example.test", "password": "example"}
+        with patch.object(account, "login", side_effect=delayed_login), patch.object(account, "remote_logout") as logout:
+            worker = threading.Thread(target=lambda: results.append(self.request("account/login", credentials)[0]))
+            worker.start()
+            try:
+                self.assertTrue(started.wait(3))
+                self.assertEqual(self.request("account/logout", {})[0], 200)
+            finally:
+                release.set()
+                worker.join(timeout=4)
+            logout.assert_called_with(session)
+        self.assertEqual(results, [409])
+        self.assertFalse(self.request(f"state?day={DAY}")[1]["connected"])
+
     def test_companion_history_requires_pin_and_remembers_preferences_across_sessions(self):
         gate = self.setup_profile()
         self.assertEqual(self.request("chat/parent")[0], 403)
@@ -197,7 +299,9 @@ class DeviceApiTests(unittest.TestCase):
         self.assertEqual(len(state["turns"]), 2)
         self.assertEqual(state["memories"][0]["fact"], "khủng long")
         path = self.origin + "/api/v2/chat/parent/audio/" + turn["id"]
-        with urllib.request.urlopen(urllib.request.Request(path, headers={"X-Eve-Parent": gate})) as response:
+        with urllib.request.urlopen(urllib.request.Request(path, headers={
+            "X-Eve-Parent": gate, "Cookie": self.auth_cookie,
+        })) as response:
             self.assertEqual(response.read(), base64.b64decode(audio))
         self.assertEqual(self.request("chat/parent/erase-session", {"sessionId": turn["sessionId"]}, gate)[0], 200)
         self.assertEqual(len(self.request("chat/parent", token=gate)[1]["turns"]), 1)
@@ -241,7 +345,9 @@ class DeviceApiTests(unittest.TestCase):
         self.assertTrue(state["turns"][0]["has_audio"])
         self.assertEqual(state["memories"][0]["fact"], "trains")
         path = self.origin + "/api/v2/chat/parent/audio/" + turn["id"]
-        with urllib.request.urlopen(urllib.request.Request(path, headers={"X-Eve-Parent": gate})) as response:
+        with urllib.request.urlopen(urllib.request.Request(path, headers={
+            "X-Eve-Parent": gate, "Cookie": self.auth_cookie,
+        })) as response:
             self.assertEqual(response.read(), base64.b64decode(audio))
 
 

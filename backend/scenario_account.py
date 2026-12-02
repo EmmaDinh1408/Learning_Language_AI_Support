@@ -24,6 +24,7 @@ class Session:
     access_token: str
     owner_id: str | None = None
     refresh_token: str | None = None
+    user: dict | None = None
 
 
 class ScenarioAccount:
@@ -68,6 +69,19 @@ class ScenarioAccount:
         result = self._post("/auth/v1/token?grant_type=password", {"email": email, "password": password}, timeout=8)
         return self.parse_session(result)
 
+    def register(self, email, password, name, child_name):
+        result = self._post("/auth/v1/signup", {
+            "email": email,
+            "password": password,
+            "data": {"name": name, "child_name": child_name, "language": "vi"},
+        }, timeout=8)
+        if not isinstance(result, dict) or not result.get("access_token"):
+            raise ScenarioServiceError(409, "Check your email to confirm the account, then sign in.")
+        return self.parse_session(result)
+
+    def user(self, session):
+        return self._request("GET", "/auth/v1/user", None, session, timeout=5)
+
     @staticmethod
     def parse_session(result):
         if not isinstance(result, dict):
@@ -78,7 +92,12 @@ class ScenarioAccount:
         user = result.get("user")
         owner = user.get("id") if isinstance(user, dict) else None
         refresh = result.get("refresh_token")
-        return Session(token, owner if isinstance(owner, str) else None, refresh if isinstance(refresh, str) else None)
+        return Session(
+            token,
+            owner if isinstance(owner, str) else None,
+            refresh if isinstance(refresh, str) else None,
+            user if isinstance(user, dict) else None,
+        )
 
     def refresh(self, session):
         if not session.refresh_token or self.session is not session:
@@ -93,6 +112,39 @@ class ScenarioAccount:
     def data(self, method, path, body, session):
         return self._request(method, "/rest/v1/" + path, body, session, 5, 1_000_000,
                              {"Prefer": "resolution=merge-duplicates,return=minimal"} if method == "POST" else None)
+
+    def rpc(self, name, body, session):
+        return self._request("POST", "/rest/v1/rpc/" + name, body, session, 5, 65_536)
+
+    def update_user(self, session, body):
+        try:
+            return self._request("PUT", "/auth/v1/user", body, session, timeout=8)
+        except ScenarioServiceError as exc:
+            if exc.status != 401:
+                raise
+            return self._request("PUT", "/auth/v1/user", body, self.refresh(session), timeout=8)
+
+    def parent_pin_status(self, session):
+        try:
+            return self.rpc("eve_parent_pin_status", {}, session)
+        except ScenarioServiceError as exc:
+            if exc.status != 401:
+                raise
+            return self.rpc("eve_parent_pin_status", {}, self.refresh(session))
+
+    def authorize_parent_pin(self, pin, confirmation, session):
+        try:
+            return self.rpc("eve_parent_pin_authorize", {
+                "p_pin": pin,
+                "p_confirmation": confirmation,
+            }, session)
+        except ScenarioServiceError as exc:
+            if exc.status != 401:
+                raise
+            return self.rpc("eve_parent_pin_authorize", {
+                "p_pin": pin,
+                "p_confirmation": confirmation,
+            }, self.refresh(session))
 
     def replace(self, session):
         previous = self.session

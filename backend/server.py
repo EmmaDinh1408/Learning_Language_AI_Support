@@ -26,6 +26,7 @@ if str(ROOT) not in sys.path:
 from model.language_partner import SUPPORTED_LANGUAGES
 from backend.workspace import Workspace, WorkspaceError, same_origin
 from backend.chat_store import ChatError
+from backend.scenario_account import ScenarioAccount, ScenarioServiceError
 from model.local_assistant import AssistantConfigurationError, reply_for_child
 from model.ollama_partner import OllamaModelMissing, OllamaResponseError, OllamaUnavailable
 from model.speech_recognition import (
@@ -95,7 +96,9 @@ class Database:
                     password_hash BLOB NOT NULL,
                     child_name TEXT NOT NULL,
                     language TEXT NOT NULL DEFAULT 'vi',
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    auth_provider TEXT NOT NULL DEFAULT 'local',
+                    external_id TEXT
                 );
                 CREATE TABLE IF NOT EXISTS sessions (
                     token_hash TEXT PRIMARY KEY,
@@ -144,6 +147,12 @@ class Database:
                 );
                 """
             )
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
+            if "auth_provider" not in columns:
+                connection.execute("ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'local'")
+            if "external_id" not in columns:
+                connection.execute("ALTER TABLE users ADD COLUMN external_id TEXT")
+            connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_external_id ON users(external_id)")
             connection.execute(
                 "INSERT OR IGNORE INTO preferences (user_id) SELECT id FROM users"
             )
@@ -203,12 +212,74 @@ class Database:
     def authenticate(self, email: str, password: str) -> dict:
         with self.connect() as connection:
             row = connection.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-        if row is None:
+        if row is None or row["auth_provider"] != "local":
             raise ApiError(HTTPStatus.UNAUTHORIZED, "Email or password is incorrect.")
         candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), row["password_salt"], PBKDF2_ROUNDS)
         if not hmac.compare_digest(candidate, row["password_hash"]):
             raise ApiError(HTTPStatus.UNAUTHORIZED, "Email or password is incorrect.")
         return self.public_user(row)
+
+    def has_local_account(self, email: str) -> bool:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT auth_provider FROM users WHERE email = ?", (email,)
+            ).fetchone()
+        return bool(row and row["auth_provider"] == "local")
+
+    def create_external_user(
+        self, external_id: str, email: str, name: str, child_name: str, language: str, password: str
+    ) -> dict:
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM users WHERE external_id = ?", (external_id,)).fetchone()
+            if row is None:
+                row = connection.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+            if row is not None:
+                if row["external_id"] not in (None, external_id):
+                    raise ApiError(HTTPStatus.CONFLICT, "This email is already linked to another account.")
+                if row["auth_provider"] == "local":
+                    candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), row["password_salt"], PBKDF2_ROUNDS)
+                    if not hmac.compare_digest(candidate, row["password_hash"]):
+                        raise ApiError(
+                            HTTPStatus.CONFLICT,
+                            "This email has a local account. Use its existing password to link it.",
+                        )
+                connection.execute(
+                    """UPDATE users SET name = ?, email = ?, child_name = ?, language = ?,
+                    auth_provider = 'supabase', external_id = ? WHERE id = ?""",
+                    (name, email, child_name, language, external_id, row["id"]),
+                )
+                updated = connection.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+                return self.public_user(updated)
+
+            user_id = secrets.token_urlsafe(16)
+            now = datetime.now(timezone.utc).isoformat()
+            connection.execute(
+                """INSERT INTO users
+                (id, name, email, password_salt, password_hash, child_name, language, created_at, auth_provider, external_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'supabase', ?)""",
+                (user_id, name, email, secrets.token_bytes(16), secrets.token_bytes(32),
+                 child_name, language, now, external_id),
+            )
+            connection.execute("INSERT INTO preferences (user_id) VALUES (?)", (user_id,))
+            for card_id, vi, en, kind, category, icon in SEED_CARDS:
+                connection.execute(
+                    """INSERT INTO cards (id, user_id, kind, category, icon)
+                    VALUES (?, ?, ?, ?, ?)""",
+                    (card_id, user_id, kind, category, icon),
+                )
+                connection.executemany(
+                    """INSERT INTO card_translations (user_id, card_id, language, text)
+                    VALUES (?, ?, ?, ?)""",
+                    ((user_id, card_id, "vi", vi), (user_id, card_id, "en", en)),
+                )
+            connection.executemany(
+                """INSERT INTO schedule (id, user_id, time, vi, en, icon, color)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                ((item_id, user_id, at, vi, en, icon, color)
+                 for item_id, at, vi, en, icon, color in SEED_SCHEDULE),
+            )
+            created = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return self.public_user(created)
 
     @staticmethod
     def public_user(row: sqlite3.Row) -> dict:
@@ -218,6 +289,8 @@ class Database:
             "email": row["email"],
             "childName": row["child_name"],
             "language": row["language"],
+            "authProvider": row["auth_provider"],
+            "externalId": row["external_id"],
         }
 
     def create_session(self, user_id: str) -> str:
@@ -250,6 +323,10 @@ class Database:
             digest = hashlib.sha256(token.encode()).hexdigest()
             with self.connect() as connection:
                 connection.execute("DELETE FROM sessions WHERE token_hash = ?", (digest,))
+
+    def delete_all_sessions(self) -> None:
+        with self.connect() as connection:
+            connection.execute("DELETE FROM sessions")
 
 
 def _validate_text(value: object, field: str, minimum: int, maximum: int) -> str:
@@ -316,11 +393,73 @@ class EveHandler(BaseHTTPRequestHandler):
         morsel = cookie.get(COOKIE_NAME)
         return morsel.value if morsel else None
 
+    def _user_for_token(self, token: str | None) -> dict | None:
+        user = self.database.get_user_for_token(token)
+        if user and user["authProvider"] == "supabase":
+            session = self.server.identity.session
+            if not session or session.owner_id != user["externalId"]:
+                return None
+        return user
+
     def _require_user(self) -> dict:
-        user = self.database.get_user_for_token(self._token())
+        user = self._user_for_token(self._token())
         if user is None:
             raise ApiError(HTTPStatus.UNAUTHORIZED, "Please sign in to continue.")
         return user
+
+    def _identity_session(self, user: dict):
+        session = self.server.identity.session
+        if user["authProvider"] != "supabase" or not session or session.owner_id != user["externalId"]:
+            raise ApiError(HTTPStatus.UNAUTHORIZED, "Please sign in to continue.")
+        return session
+
+    def _external_user(self, session, password, fallback_name="", fallback_child="Bé") -> dict:
+        if not isinstance(session.owner_id, str) or not session.owner_id:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "The account service returned an invalid user.")
+        remote = session.user or self.server.identity.user(session)
+        metadata = remote.get("user_metadata") if isinstance(remote, dict) else None
+        metadata = metadata if isinstance(metadata, dict) else {}
+        email = remote.get("email") if isinstance(remote, dict) else None
+        if not isinstance(email, str) or not email.strip():
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "The account service returned an invalid email.")
+        email = email.strip().lower()
+        name_value = metadata.get("name")
+        name = name_value if isinstance(name_value, str) else fallback_name
+        child_name = metadata.get("child_name", fallback_child)
+        language = metadata.get("language", "vi")
+        if not isinstance(child_name, str):
+            child_name = fallback_child
+        if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
+            language = "vi"
+        name = name.strip()[:80] or email.split("@", 1)[0][:80]
+        child_name = child_name.strip()[:40] or "Bé"
+        try:
+            return self.database.create_external_user(
+                session.owner_id, email, name, child_name, language, password
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ApiError(HTTPStatus.CONFLICT, "This email is already used by another account on this device.") from exc
+
+    def _create_external_session(self, session, user: dict):
+        identity = self.server.identity
+        previous = identity.replace(session)
+        self.database.delete_all_sessions()
+        token = self.database.create_session(user["id"])
+        if previous:
+            identity.remote_logout(previous)
+        return token
+
+    @staticmethod
+    def _external_auth_error(exc: ScenarioServiceError, *, registration=False):
+        if registration and exc.status == 409:
+            return ApiError(HTTPStatus.CONFLICT, str(exc))
+        if registration and exc.status in {400, 422}:
+            return ApiError(HTTPStatus.CONFLICT, "This email already has an account.")
+        if exc.status in {400, 401, 403}:
+            return ApiError(HTTPStatus.UNAUTHORIZED, "Email or password is incorrect.")
+        if exc.status in {409, 422}:
+            return ApiError(HTTPStatus.CONFLICT, "This email already has an account.")
+        return ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "The shared account service is unavailable.")
 
     def _handle(self, action) -> None:
         try:
@@ -372,10 +511,12 @@ class EveHandler(BaseHTTPRequestHandler):
 
     def _device_speech(self, action):
         self._check_workspace_origin()
+        self._require_user()
         return action(require_user=False)
 
     def _chat_audio(self, identifier):
         self._check_workspace_origin()
+        self._require_user()
         try:
             return HTTPStatus.OK, self.server.workspace.chat.audio(identifier, self.headers.get("X-Eve-Parent"))
         except (WorkspaceError, ChatError) as exc:
@@ -389,12 +530,29 @@ class EveHandler(BaseHTTPRequestHandler):
             return HTTPStatus.OK, speech_availability(), None
         max_size = {"parent/card": 280_000, "chat/turn": 390_000}.get(path, MAX_BODY_BYTES)
         body = self._read_json(max_size) if self.command == "POST" else {}
+        user = self.database.get_user_for_token(self._token())
+        protected = (
+            path in {"setup", "unlock", "mark", "branch", "account/login", "account/logout",
+                     "parent/connect", "parent/disconnect", "parent/erase"}
+            or path.startswith("parent/")
+            or path.startswith("chat/")
+            or (path == "event" and body.get("kind") != "aac")
+        )
+        if protected and user is None:
+            raise ApiError(HTTPStatus.UNAUTHORIZED, "Please sign in to use this feature.")
+        if user and user["authProvider"] == "supabase" and path in {"setup", "unlock"}:
+            raise ApiError(HTTPStatus.FORBIDDEN, "Use the shared parent PIN to enter parent mode.")
         try:
             dispatch = self.server.workspace.dispatch
             if path.startswith("chat/"):
                 dispatch = self.server.workspace.chat.dispatch
                 path = path.removeprefix("chat/")
             payload = dispatch(self.command, path, parse_qs(url.query), body, self.headers.get("X-Eve-Parent"))
+            if url.path.endswith("/state") and user is None:
+                payload["name"] = None
+                payload["schedule"] = []
+                payload["connected"] = False
+                payload["branchEnabled"] = False
         except (WorkspaceError, ChatError) as exc:
             return exc.status, {"error": str(exc), **exc.details}, None
         except sqlite3.Error:
@@ -406,8 +564,23 @@ class EveHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return HTTPStatus.OK, {"status": "ok", "mode": "local"}, None
         if path == "/api/auth/session":
-            user = self.database.get_user_for_token(self._token())
+            token = self._token()
+            user = self._user_for_token(token)
+            if token and not user:
+                self.database.delete_session(token)
+                return HTTPStatus.OK, {"user": None}, self._expired_cookie()
             return HTTPStatus.OK, {"user": user}, None
+        if path == "/api/auth/parent-pin/status":
+            user = self._require_user()
+            if user["authProvider"] != "supabase":
+                return HTTPStatus.OK, {"shared": False, "configured": False}, None
+            try:
+                configured = self.server.identity.parent_pin_status(self._identity_session(user))
+            except ScenarioServiceError as exc:
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "The shared PIN service is unavailable.") from exc
+            if not isinstance(configured, bool):
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "The shared PIN service returned an invalid response.")
+            return HTTPStatus.OK, {"shared": True, "configured": configured}, None
 
         user = self._require_user()
         with self.database.connect() as connection:
@@ -487,6 +660,26 @@ class EveHandler(BaseHTTPRequestHandler):
             if not isinstance(password, str) or not 8 <= len(password) <= 200:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "password must be between 8 and 200 characters.")
             child_name = _validate_text(body.get("childName", "Bé"), "childName", 1, 40)
+            if self.server.identity.configured:
+                if self.database.has_local_account(email):
+                    try:
+                        self.database.authenticate(email, password)
+                    except ApiError as exc:
+                        raise ApiError(
+                            HTTPStatus.CONFLICT,
+                            "Email này đã có tài khoản local. Hãy dùng mật khẩu hiện tại để liên kết.",
+                        ) from exc
+                try:
+                    session = self.server.identity.register(email, password, name, child_name)
+                    try:
+                        user = self._external_user(session, password, name, child_name)
+                    except ApiError:
+                        self.server.identity.remote_logout(session)
+                        raise
+                except ScenarioServiceError as exc:
+                    raise self._external_auth_error(exc, registration=True) from exc
+                token = self._create_external_session(session, user)
+                return HTTPStatus.CREATED, {"user": user}, self._session_cookie(token)
             user = self.database.create_user(name, email, password, child_name)
             token = self.database.create_session(user["id"])
             return HTTPStatus.CREATED, {"user": user}, self._session_cookie(token)
@@ -495,18 +688,110 @@ class EveHandler(BaseHTTPRequestHandler):
             password = body.get("password")
             if not isinstance(password, str) or not 1 <= len(password) <= 200:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "password must be between 1 and 200 characters.")
+            if self.server.identity.configured:
+                try:
+                    session = self.server.identity.login(email, password)
+                    try:
+                        user = self._external_user(session, password)
+                    except ApiError:
+                        self.server.identity.remote_logout(session)
+                        raise
+                except ScenarioServiceError as exc:
+                    raise self._external_auth_error(exc) from exc
+                token = self._create_external_session(session, user)
+                return HTTPStatus.OK, {"user": user}, self._session_cookie(token)
             user = self.database.authenticate(email, password)
             token = self.database.create_session(user["id"])
             return HTTPStatus.OK, {"user": user}, self._session_cookie(token)
+        if path == "/api/auth/parent-pin":
+            user = self._require_user()
+            if user["authProvider"] != "supabase":
+                raise ApiError(HTTPStatus.CONFLICT, "Hãy đăng nhập tài khoản Supabase để đồng bộ PIN phụ huynh.")
+            pin = body.get("pin")
+            confirmation = body.get("confirmation")
+            if not isinstance(pin, str) or not re.fullmatch(r"[0-9]{6}", pin):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "PIN phải gồm đúng 6 chữ số.")
+            if confirmation is not None and not isinstance(confirmation, str):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "PIN xác nhận không hợp lệ.")
+            try:
+                result = self.server.identity.authorize_parent_pin(
+                    pin, confirmation, self._identity_session(user)
+                )
+            except ScenarioServiceError as exc:
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Chưa kết nối được dịch vụ PIN dùng chung.") from exc
+            if not isinstance(result, dict):
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Dịch vụ PIN trả về dữ liệu không hợp lệ.")
+            if not result.get("ok"):
+                retry_after = result.get("retryAfter")
+                if isinstance(retry_after, int) and retry_after > 0:
+                    raise ApiError(HTTPStatus.TOO_MANY_REQUESTS, f"Thử lại sau {retry_after} giây.")
+                if result.get("needsConfirmation"):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "PIN xác nhận chưa khớp.")
+                attempts_left = result.get("attemptsLeft")
+                message = "PIN không đúng."
+                if isinstance(attempts_left, int):
+                    message = f"{message} Còn {attempts_left} lần thử."
+                raise ApiError(HTTPStatus.FORBIDDEN, message)
+            child_name = body.get("childName")
+            try:
+                token = self.server.workspace.authorize_parent(pin, child_name)
+            except WorkspaceError as exc:
+                raise ApiError(exc.status, str(exc)) from exc
+            return HTTPStatus.OK, {"token": token}, None
         if path == "/api/auth/verify":
             user = self._require_user()
             password = body.get("password")
             if not isinstance(password, str) or not 8 <= len(password) <= 200:
                 raise ApiError(HTTPStatus.UNAUTHORIZED, "Parent password is incorrect.")
+            if user["authProvider"] == "supabase":
+                try:
+                    verified = self.server.identity.login(user["email"], password)
+                except ScenarioServiceError as exc:
+                    raise self._external_auth_error(exc) from exc
+                if verified.owner_id != user["externalId"]:
+                    self.server.identity.remote_logout(verified)
+                    raise ApiError(HTTPStatus.UNAUTHORIZED, "Parent password is incorrect.")
+                self.server.identity.remote_logout(verified)
+                return HTTPStatus.OK, {"ok": True}, None
             self.database.authenticate(user["email"], password)
             return HTTPStatus.OK, {"ok": True}, None
+        if path == "/api/auth/password":
+            user = self._require_user()
+            current_password = body.get("currentPassword")
+            new_password = body.get("newPassword")
+            if not isinstance(current_password, str) or not 1 <= len(current_password) <= 200:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Current password is required.")
+            if not isinstance(new_password, str) or not 8 <= len(new_password) <= 200:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "New password must be between 8 and 200 characters.")
+            if user["authProvider"] == "supabase":
+                try:
+                    verified = self.server.identity.login(user["email"], current_password)
+                    if verified.owner_id != user["externalId"]:
+                        self.server.identity.remote_logout(verified)
+                        raise ApiError(HTTPStatus.UNAUTHORIZED, "Current password is incorrect.")
+                    self.server.identity.remote_logout(verified)
+                    self.server.identity.update_user(
+                        self._identity_session(user), {"password": new_password}
+                    )
+                except ScenarioServiceError as exc:
+                    raise self._external_auth_error(exc) from exc
+                return HTTPStatus.OK, {"ok": True}, None
+            self.database.authenticate(user["email"], current_password)
+            salt = secrets.token_bytes(16)
+            password_hash = hashlib.pbkdf2_hmac("sha256", new_password.encode(), salt, PBKDF2_ROUNDS)
+            with self.database.connect() as connection:
+                connection.execute(
+                    "UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?",
+                    (salt, password_hash, user["id"]),
+                )
+            return HTTPStatus.OK, {"ok": True}, None
         if path == "/api/auth/logout":
+            user = self._user_for_token(self._token())
             self.database.delete_session(self._token())
+            session = self.server.identity.session
+            if user and user["authProvider"] == "supabase" and session and session.owner_id == user["externalId"]:
+                self.server.identity.detach()
+                self.server.identity.remote_logout(session)
             return HTTPStatus.OK, {"ok": True}, self._expired_cookie()
 
         user = self._require_user()
@@ -689,13 +974,36 @@ class EveHandler(BaseHTTPRequestHandler):
             return HTTPStatus.OK, {"preferences": body}, None
         if path == "/api/profile":
             user = self._require_user()
-            language = self._read_json().get("language")
-            if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
-                raise ApiError(HTTPStatus.BAD_REQUEST, "Choose Vietnamese or English.")
+            body = self._read_json()
+            updates = {}
+            if "name" in body:
+                updates["name"] = _validate_text(body["name"], "name", 1, 80)
+            if "childName" in body:
+                updates["child_name"] = _validate_text(body["childName"], "childName", 1, 40)
+            if "language" in body:
+                language = body["language"]
+                if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Choose Vietnamese or English.")
+                updates["language"] = language
+            if not updates:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Provide at least one profile field.")
+            if user["authProvider"] == "supabase":
+                metadata = {
+                    "name": updates.get("name", user["name"]),
+                    "child_name": updates.get("child_name", user["childName"]),
+                    "language": updates.get("language", user["language"]),
+                }
+                try:
+                    self.server.identity.update_user(
+                        self._identity_session(user), {"data": metadata}
+                    )
+                except ScenarioServiceError as exc:
+                    raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Could not update the shared account profile.") from exc
+            assignments = ", ".join(f"{key} = ?" for key in updates)
             with self.database.connect() as connection:
                 connection.execute(
-                    "UPDATE users SET language = ? WHERE id = ?",
-                    (language, user["id"]),
+                    f"UPDATE users SET {assignments} WHERE id = ?",
+                    (*updates.values(), user["id"]),
                 )
                 row = connection.execute(
                     "SELECT * FROM users WHERE id = ?",
@@ -745,6 +1053,7 @@ class EveServer(ThreadingHTTPServer):
     def __init__(self, address, handler, database: Database):
         super().__init__(address, handler)
         handler.database = database
+        self.identity = ScenarioAccount()
         self.workspace = Workspace(database)
 
 

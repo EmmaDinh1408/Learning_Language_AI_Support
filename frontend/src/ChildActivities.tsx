@@ -10,7 +10,10 @@ const builtInIds = new Set(defaultCards.map((card) => card.id));
 const icons = { apple: Apple, cookie: Cookie, game: Gamepad2, heart: Heart, laugh: Laugh, leaf: Leaf, milk: Milk, moon: Moon, person: UserRound, coffee: Utensils, sparkles: Sparkles };
 
 export function CardImage({ card }: { card?: Card }) {
-  if (card?.photo) return <img className="v2-card-image" src={card.photo} alt="" />;
+  const photo = card?.photo ?? (card && builtInIds.has(card.id)
+    ? `${import.meta.env.BASE_URL}cards/${card.id}.jpg`
+    : undefined);
+  if (photo) return <img className="v2-card-image" src={photo} alt="" loading="lazy" decoding="async" />;
   const Icon = card ? icons[card.icon as keyof typeof icons] ?? Sparkles : CalendarDays;
   return <Icon aria-hidden="true" />;
 }

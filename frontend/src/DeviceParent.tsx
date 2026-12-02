@@ -1,17 +1,19 @@
 import { type FormEvent, useEffect, useState } from "react";
-import type { Language } from "./api";
+import { api } from "./api";
+import type { Account, Language } from "./api";
 import { CardImage, defaultCards } from "./ChildActivities";
 import content from "./content.json";
 import { ChatHistory } from "./ChatHistory";
+import { DeviceAccount } from "./DeviceAccount";
 import { type Activity, type ActivityKind, type Card, type ParentState, type Settings, device, DeviceError, post } from "./deviceApi";
 
-type Section = "progress" | "cards" | "schedule" | "settings" | "privacy" | "history";
+type Section = "account" | "profile" | "progress" | "cards" | "schedule" | "settings" | "privacy" | "history";
 type Save = (path: string, body: object, after?: () => void) => Promise<void>;
 const labels: Record<ActivityKind, string> = { aac: "Giao tiếp AAC", practice: "Luyện nói", scenario: "Tình huống" };
 const kinds = { noun: "Danh từ", verb: "Động từ", pronoun: "Đại từ", feeling: "Cảm xúc" };
 const tabs = [
   ["progress", "Tiến độ"], ["cards", "Thẻ của bé"], ["schedule", "Quản lý lịch"],
-  ["settings", "Cài đặt"], ["privacy", "Quyền riêng tư"],
+  ["settings", "Cài đặt"], ["profile", "Hồ sơ tài khoản"], ["privacy", "Quyền riêng tư"],
   ["history", "Hội thoại"],
 ] as const;
 
@@ -165,35 +167,21 @@ function Schedule({ state, save, busy }: { state: ParentState; save: Save; busy:
   </section>;
 }
 
-function Privacy({ state, save, busy, erased }: { state: ParentState; save: Save; busy: boolean; erased: () => void }) {
-  const [action, setAction] = useState<"history" | "all" | "disconnect">();
+function Privacy({ state, save, busy, erased, manageAccount }: {
+  state: ParentState; save: Save; busy: boolean; erased: () => void; manageAccount: () => void;
+}) {
+  const [action, setAction] = useState<"history" | "all">();
   return <section>
+    <h2>Tài khoản đồng bộ</h2>
+    <p>Liên kết dịch vụ đồng bộ hội thoại trên các thiết bị. Thông tin hồ sơ và mật khẩu đăng nhập được quản lý riêng trong Hồ sơ tài khoản.</p>
+    <button type="button" onClick={manageAccount}>{state.connected ? "Quản lý đồng bộ" : "Kết nối đồng bộ"}</button>
     <h2>Quyền riêng tư</h2>
     <label className="v2-toggle"><input type="checkbox" disabled={busy} checked={state.history}
       onChange={(event) => void save("privacy", { history: event.target.checked, ai: state.ai })} />Lưu lịch sử sử dụng</label>
-    <p>Lịch sử lưu loại lượt, thời điểm và kết quả đối sánh cho lượt luyện. Âm thanh và văn bản nhận dạng được xử lý trong bộ nhớ.</p>
+    <p>Lịch sử lưu loại lượt, thời điểm và kết quả đối sánh cho lượt luyện. Âm thanh và văn bản nhận dạng của lượt luyện được xử lý trong bộ nhớ.</p>
     <label className="v2-toggle"><input type="checkbox" disabled={busy || !state.connected} checked={state.ai}
       onChange={(event) => void save("privacy", { history: state.history, ai: event.target.checked })} />Cho phép AI chọn nhánh tình huống</label>
-    <p>Dịch vụ chỉ nhận mã tình huống, lượt, thẻ và ngôn ngữ. Âm thanh, biệt danh và câu nói của trẻ được xử lý trên máy.</p>
-    <h3>Tài khoản demo</h3>
-    <p role="status">{state.connected ? "Đã kết nối" : state.canConnect ? "Chưa kết nối" : "Chưa cấu hình Supabase cho bản này."}</p>
-    {state.connected ? <button type="button" disabled={busy} onClick={() => setAction("disconnect")}>Ngắt kết nối</button> :
-      state.canConnect && <form className="v2-form" onSubmit={(event) => {
-        event.preventDefault();
-        const fields = new FormData(event.currentTarget);
-        void save("connect", { email: fields.get("email"), password: fields.get("password") });
-      }}>
-        <label>Email demo<input type="email" name="email" autoComplete="username" required maxLength={254} /></label>
-        <label>Mật khẩu demo<input type="password" name="password" autoComplete="current-password" required maxLength={200} /></label>
-        <button type="submit" className="v2-primary" disabled={busy}>Kết nối</button>
-      </form>}
-    {action === "disconnect" && <div className="v2-form">
-      <p>Phiên tài khoản trên máy sẽ bị xóa và AI sẽ tắt. Hồ sơ của con vẫn dùng được.</p>
-      <div className="v2-actions">
-        <button type="button" disabled={busy} onClick={() => void save("disconnect", {}, () => setAction(undefined))}>Xác nhận ngắt kết nối</button>
-        <button type="button" onClick={() => setAction(undefined)}>Hủy</button>
-      </div>
-    </div>}
+    <p>Dịch vụ chỉ nhận mã tình huống, lượt, thẻ và ngôn ngữ.</p>
     <h3>Xóa dữ liệu</h3>
     <div className="v2-actions">
       <button type="button" disabled={busy} onClick={() => setAction("history")}>Xóa lịch sử</button>
@@ -210,6 +198,76 @@ function Privacy({ state, save, busy, erased }: { state: ParentState; save: Save
       <div className="v2-actions"><button type="submit" disabled={busy}>Xác nhận xóa</button>
         <button type="button" onClick={() => setAction(undefined)}>Hủy</button></div>
     </form>}
+  </section>;
+}
+
+function AccountProfile({ account, onUpdate }: {
+  account: Account;
+  onUpdate: (updated: Account) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const updateProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const { user } = await api.updateProfile({
+        name: String(fields.get("name")),
+        childName: String(fields.get("childName")),
+        language: fields.get("language") === "en" ? "en" : "vi",
+      });
+      onUpdate(user);
+      setNotice("Đã lưu hồ sơ tài khoản.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Không thể lưu hồ sơ.");
+    } finally { setBusy(false); }
+  };
+
+  const changePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const newPassword = String(fields.get("newPassword"));
+    if (newPassword !== fields.get("confirmPassword")) {
+      setError("Mật khẩu xác nhận chưa khớp.");
+      return;
+    }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api.changePassword(String(fields.get("currentPassword")), newPassword);
+      form.reset();
+      setNotice("Đã đổi mật khẩu.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Không thể đổi mật khẩu.");
+    } finally { setBusy(false); }
+  };
+
+  return <section>
+    <h2>Hồ sơ tài khoản</h2>
+    <p>Vai trò hiện tại: Phụ huynh. Hồ sơ trẻ thuộc tài khoản này.</p>
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <form className="v2-form" onSubmit={(event) => void updateProfile(event)}>
+      <label>Họ tên phụ huynh<input name="name" required maxLength={80} defaultValue={account.name} /></label>
+      <label>Email đăng nhập<input type="email" value={account.email} readOnly /></label>
+      <label>Tên hồ sơ của bé<input name="childName" required maxLength={40} defaultValue={account.childName} /></label>
+      <label>Ngôn ngữ tài khoản<select name="language" defaultValue={account.language}>
+        <option value="vi">Tiếng Việt</option><option value="en">English</option>
+      </select></label>
+      <button className="v2-primary" type="submit" disabled={busy}>Lưu hồ sơ</button>
+    </form>
+    <form className="v2-form" onSubmit={(event) => void changePassword(event)}>
+      <h3>Đổi mật khẩu</h3>
+      <label>Mật khẩu hiện tại<input type="password" name="currentPassword" autoComplete="current-password" required maxLength={200} /></label>
+      <label>Mật khẩu mới<input type="password" name="newPassword" autoComplete="new-password" required minLength={8} maxLength={200} /></label>
+      <label>Nhập lại mật khẩu mới<input type="password" name="confirmPassword" autoComplete="new-password" required minLength={8} maxLength={200} /></label>
+      <button className="v2-primary" type="submit" disabled={busy}>Cập nhật mật khẩu</button>
+    </form>
   </section>;
 }
 
@@ -243,10 +301,10 @@ function SettingsPanel({ settings, save, busy, language, changeLanguage, preview
   </form>;
 }
 
-export function DeviceParent({ token, day, close, eraseDevice, reloadChild, language, changeLanguage, previewRate, voiceError, replay }: {
+export function DeviceParent({ token, day, close, eraseDevice, reloadChild, language, changeLanguage, previewRate, voiceError, replay, account, onAccountUpdate, onLogout }: {
   token: string; day: string; close: (notify?: boolean) => void; eraseDevice: () => void; reloadChild: () => Promise<void>;
   language: Language; changeLanguage: (value: Language) => void; previewRate: (rate: Settings["rate"]) => void; voiceError: string;
-  replay: (audio: Blob) => void;
+  replay: (audio: Blob) => void; account: Account; onAccountUpdate: (updated: Account) => void; onLogout: () => void;
 }) {
   const [section, setSection] = useState<Section>("progress");
   const [state, setState] = useState<ParentState>();
@@ -277,25 +335,38 @@ export function DeviceParent({ token, day, close, eraseDevice, reloadChild, lang
       else setError(statusMessage(reason));
     } finally { setBusy(false); }
   };
+  const navigate = (next: Section) => { setSection(next); setNotice(""); setError(""); };
+  if (section === "account" && state) return <DeviceAccount connected={state.connected} backLabel="Về quyền riêng tư"
+    close={() => navigate("privacy")} openHistory={() => navigate("history")}
+    onChanged={(connected) => {
+      setState((current) => current && { ...current, connected, ai: false, branchEnabled: false });
+      void reloadChild();
+    }} />;
   return <div className="v2-shell">
     <header className="v2-header"><span className="v2-brand">EVE · Góc phụ huynh</span>
-      <button type="button" onClick={() => close()}>Về chế độ trẻ</button></header>
+      <div className="v2-header-actions">
+        <button type="button" onClick={() => close()}>Về chế độ trẻ</button>
+        <button type="button" onClick={onLogout}>Đăng xuất {account.name}</button>
+      </div>
+    </header>
     <main className="v2-main">
       <h1>Góc phụ huynh</h1>
       <nav className="v2-topics" aria-label="Quản lý EVE">{tabs.map(([id, title]) =>
-        <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => {
-          setSection(id); setNotice(""); setError("");
-        }}>{title}</button>)}</nav>
+        <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)}>{title}</button>)}</nav>
       {(error || voiceError) && <p role="alert" className="v2-message">{error || voiceError}</p>}
       {notice && <p role="status" className="v2-message">{notice}</p>}
       {!state && !error && <p role="status">Đang tải dữ liệu…</p>}
       {state && <div className="v2-panel">
+        {section === "profile" && <AccountProfile account={account} onUpdate={(updated) => {
+          onAccountUpdate(updated);
+          if (updated.language !== language) changeLanguage(updated.language);
+        }} />}
         {section === "progress" && <Progress state={state} day={day} />}
         {section === "cards" && <Cards state={state} save={save} busy={busy} />}
         {section === "schedule" && <Schedule state={state} save={save} busy={busy} />}
         {section === "settings" && <SettingsPanel settings={state.settings} save={save} busy={busy} language={language}
           changeLanguage={changeLanguage} previewRate={previewRate} />}
-        {section === "privacy" && <Privacy state={state} save={save} busy={busy} erased={eraseDevice} />}
+        {section === "privacy" && <Privacy state={state} save={save} busy={busy} erased={eraseDevice} manageAccount={() => navigate("account")} />}
         {section === "history" && <ChatHistory token={token} replay={replay} close={() => close(false)} />}
       </div>}
     </main>

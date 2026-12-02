@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { BookOpen, CalendarDays, MessagesSquare, Mic, Shield, Volume2, AudioLines } from "lucide-react";
-import type { Language } from "./api";
+import { BookOpen, CalendarDays, LogIn, LogOut, MessageCircle, MessagesSquare, Mic, Shield, Volume2, AudioLines } from "lucide-react";
+import { api } from "./api";
+import type { Account, Language } from "./api";
+import { AuthScreen } from "./App";
 import { CardImage, cardVoice, defaultCards, Practice, Scenarios, Today } from "./ChildActivities";
 import content from "./content.json";
 import { type Card, type DeviceState, dayKey, defaults, device, DeviceError, post } from "./deviceApi";
@@ -9,7 +11,7 @@ import { DeviceParent } from "./DeviceParent";
 import { VoiceChat, type VoiceSession } from "./VoiceChat";
 import "./device.css";
 
-const fallback: DeviceState = { name: null, settings: defaults, cards: [], schedule: [], branchEnabled: false };
+const fallback: DeviceState = { name: null, settings: defaults, cards: [], schedule: [], branchEnabled: false, connected: false };
 type Screen = "aac" | "chat" | "practice" | "scenario" | "schedule";
 type GateMode = "setup" | "unlock";
 
@@ -18,7 +20,11 @@ function savedLanguage(): Language {
   catch { return "vi"; }
 }
 
-function Gate({ mode, close, onSuccess }: { mode: GateMode; close: () => void; onSuccess: (token?: string) => void }) {
+function Gate({ mode, shared, needsProfile, childName, close, onSuccess }: {
+  mode: GateMode; shared: boolean; needsProfile: boolean;
+  childName: string;
+  close: () => void; onSuccess: (token?: string) => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -28,7 +34,7 @@ function Gate({ mode, close, onSuccess }: { mode: GateMode; close: () => void; o
     const dialog = ref.current;
     dialog?.showModal();
     const controller = new AbortController();
-    if (mode === "unlock") void device.gate(controller.signal).then(({ retryAfter }) => {
+    if (mode === "unlock" && !shared) void device.gate(controller.signal).then(({ retryAfter }) => {
       if (retryAfter && !controller.signal.aborted) {
         const now = Date.now();
         setClock(now);
@@ -36,7 +42,7 @@ function Gate({ mode, close, onSuccess }: { mode: GateMode; close: () => void; o
       }
     }).catch(() => undefined);
     return () => { controller.abort(); dialog?.close(); };
-  }, [mode]);
+  }, [mode, shared]);
   useEffect(() => {
     if (lockedUntil <= clock) return;
     const timer = window.setTimeout(() => setClock(Date.now()), 300);
@@ -50,9 +56,17 @@ function Gate({ mode, close, onSuccess }: { mode: GateMode; close: () => void; o
     setError("");
     setPending(true);
     try {
-      if (mode === "setup") {
+      if (shared) {
+        const { token } = await api.authorizeParentPin(
+          String(fields.get("pin")),
+          mode === "setup" ? String(fields.get("confirmation")) : undefined,
+          needsProfile ? String(fields.get("name")) : undefined,
+        );
+        onSuccess(token);
+      } else if (mode === "setup") {
         await post("setup", { name: fields.get("name"), pin: fields.get("pin"), confirmation: fields.get("confirmation") });
-        onSuccess();
+        const { token } = await post<{ token: string }>("unlock", { pin: fields.get("pin") });
+        onSuccess(token);
       } else {
         const { token } = await post<{ token: string }>("unlock", { pin: fields.get("pin") });
         onSuccess(token);
@@ -74,15 +88,17 @@ function Gate({ mode, close, onSuccess }: { mode: GateMode; close: () => void; o
     event.preventDefault();
     if (!pending) close();
   }}>
-    <h2 id="v2-gate-title">{mode === "setup" ? "Thiết lập hồ sơ trên máy" : "Mở góc phụ huynh"}</h2>
+    <h2 id="v2-gate-title">{mode === "setup" ? "Thiết lập PIN phụ huynh" : "Mở góc phụ huynh"}</h2>
     <form onSubmit={(event) => void submit(event)}>
-      {mode === "setup" && <label>Biệt danh của con<input name="name" autoComplete="off" required maxLength={30} /></label>}
+      {mode === "setup" && needsProfile && <label>Biệt danh của con<input name="name" autoComplete="off" required maxLength={30} defaultValue={childName} /></label>}
       <label>PIN 6 số<input name="pin" type="password" inputMode="numeric" autoComplete="off" required pattern="[0-9]{6}" maxLength={6} /></label>
       {mode === "setup" && <label>Nhập lại PIN<input name="confirmation" type="password" inputMode="numeric" autoComplete="off" required pattern="[0-9]{6}" maxLength={6} /></label>}
       {error && <p role="alert">{error}</p>}
       {seconds > 0 && <p role="status">Thử lại sau {seconds} giây.</p>}
       <div className="v2-actions">
-        <button type="submit" className="v2-primary" disabled={pending || seconds > 0}>{mode === "setup" ? "Lưu hồ sơ" : "Mở khóa"}</button>
+        <button type="submit" className="v2-primary" disabled={pending || seconds > 0}>
+          {mode === "setup" ? needsProfile ? "Lưu hồ sơ" : "Lưu PIN" : "Mở khóa"}
+        </button>
         <button type="button" disabled={pending} onClick={close}>Quay lại</button>
       </div>
     </form>
@@ -111,10 +127,15 @@ function Board({ cards, language, settings, play, stopVoice }: {
     setSentence(presses.current);
   };
   return <section className="v2-board">
-    <h1>{vi ? "Bảng giao tiếp" : "Communication board"}</h1>
+    <p className="v2-kicker">{vi ? "Bảng giao tiếp" : "Communication board"}</p>
+    <h1>{vi ? "Hôm nay con muốn nói gì?" : "What would you like to say today?"}</h1>
     <div className="v2-panel v2-sentence">
       <div className="v2-sentence-title"><h2>{vi ? "Câu của con" : "My sentence"}</h2><span>{sentence.length}/5</span></div>
-      <p role="status">{join || (vi ? "Chạm thẻ để ghép câu." : "Tap cards to make a sentence.")}</p>
+      <div className="v2-sentence-words" role="status" aria-label={sentence.length ? join : undefined}>
+        {sentence.length
+          ? sentence.map((card, index) => <span className={`word-${card.kind}`} key={index}>{card[language]}</span>)
+          : vi ? "Chạm thẻ để ghép câu." : "Tap cards to make a sentence."}
+      </div>
       <div className="v2-actions">
         <button type="button" disabled={!sentence.length} className="v2-primary" onClick={() => {
           const id = crypto.randomUUID();
@@ -144,9 +165,14 @@ function Board({ cards, language, settings, play, stopVoice }: {
 
 export default function DeviceApp() {
   const [state, setState] = useState(fallback);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [showLogin, setShowLogin] = useState(false);
+  const [authError, setAuthError] = useState("");
   const [language, setLanguage] = useState<Language>(savedLanguage);
   const [screen, setScreen] = useState<Screen>("aac");
   const [gateMode, setGateMode] = useState<GateMode>();
+  const [gateShared, setGateShared] = useState(false);
+  const [gateNeedsProfile, setGateNeedsProfile] = useState(false);
   const [token, setToken] = useState<string>();
   const [voiceError, setVoiceError] = useState("");
   const [loadError, setLoadError] = useState(false);
@@ -171,6 +197,18 @@ export default function DeviceApp() {
     } catch {
       if (!request.signal.aborted) setLoadError(true);
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api.session().then(({ user }) => {
+      if (!active) return;
+      setAccount(user);
+      if (user) setLanguage(user.language);
+    }).catch((reason: unknown) => {
+      if (active) setAuthError(reason instanceof Error ? reason.message : "Không thể kiểm tra phiên đăng nhập.");
+    });
+    return () => { active = false; };
   }, []);
 
   const stopVoice = useCallback(() => { audio.stop(); setVoiceError(""); }, [audio]);
@@ -205,12 +243,38 @@ export default function DeviceApp() {
     closeParent(false);
   };
 
+  const handleLogin = (user: Account) => {
+    setAccount(user);
+    setLanguage(user.language);
+    setScreen("aac");
+    setAuthError("");
+    setShowLogin(false);
+  };
+  const handleLogout = async () => {
+    try {
+      if (state.connected) {
+        await post("account/logout");
+        setState((current) => ({ ...current, connected: false, branchEnabled: false }));
+      }
+      await api.logout();
+      setAccount(null);
+      setScreen("aac");
+      setVoiceSession({ id: crypto.randomUUID(), turns: [] });
+      setShowLogin(false);
+      setAuthError("");
+      closeParent(false);
+    } catch (reason) {
+      setAuthError(reason instanceof Error ? reason.message : "Không thể đăng xuất.");
+    }
+  };
+
   useEffect(() => { document.documentElement.lang = token ? "vi" : language; }, [token, language]);
   useEffect(() => {
     void reload();
     return () => { stateRequest.current?.abort(); audio.close(); };
   }, [reload, audio]);
   useEffect(() => {
+    if (!account) return;
     const sync = () => {
       if (navigator.onLine) void post("chat/sync").catch(() => undefined);
     };
@@ -218,7 +282,7 @@ export default function DeviceApp() {
     const timer = window.setInterval(sync, 30_000);
     sync();
     return () => { window.removeEventListener("online", sync); window.clearInterval(timer); };
-  }, []);
+  }, [account]);
   useEffect(() => {
     const checkDay = () => { if (dayKey() !== day) void reload(); };
     const onVisibility = () => {
@@ -271,37 +335,71 @@ export default function DeviceApp() {
     try { localStorage.setItem("eve-device-language", next); } catch { /* Still available for this tab. */ }
   };
 
-  if (token) return <DeviceParent token={token} day={day} close={closeParent} eraseDevice={eraseDevice} reloadChild={reload}
-    language={language} changeLanguage={changeLanguage} previewRate={(rate) => play([cardVoice(defaultCards[0], language)], undefined, rate)}
-    voiceError={voiceError} replay={replay} />;
+  if (showLogin && !account) return <AuthScreen
+    onAuth={handleLogin}
+    onGuest={() => { setShowLogin(false); setAuthError(""); }}
+    serverError={authError}
+  />;
 
-  const links = [
+  if (token) {
+    if (!account) return <AuthScreen onAuth={handleLogin} serverError={authError} />;
+    return <DeviceParent token={token} day={day} close={closeParent} eraseDevice={eraseDevice} reloadChild={reload}
+      language={language} changeLanguage={changeLanguage} previewRate={(rate) => play([cardVoice(defaultCards[0], language)], undefined, rate)}
+      voiceError={voiceError} replay={replay} account={account} onAccountUpdate={setAccount}
+      onLogout={() => void handleLogout()} />;
+  }
+
+  const allLinks = [
     { id: "aac", label: vi ? "Bảng giao tiếp" : "Communication board", icon: BookOpen },
     { id: "chat", label: vi ? "Nói chuyện" : "Voice chat", icon: AudioLines },
     { id: "practice", label: vi ? "Luyện nói" : "Speaking practice", icon: Mic },
     { id: "scenario", label: vi ? "Tình huống" : "Situations", icon: MessagesSquare },
     { id: "schedule", label: vi ? "Lịch hôm nay" : "Today's schedule", icon: CalendarDays },
   ] as const;
+  const links = account ? allLinks : allLinks.slice(0, 1);
   return <div className="v2-shell">
     <header className="v2-header">
-      <a className="v2-brand" href="./">EVE</a>
+      <a className="v2-brand" href="./"><MessageCircle aria-hidden="true" />EVE</a>
       <div className="v2-header-actions">
-        {state.name && <span>{state.name}</span>}
-        <button type="button" lang="vi" aria-pressed={vi} onClick={() => changeLanguage("vi")}>Tiếng Việt</button>
-        <button type="button" lang="en" aria-pressed={!vi} onClick={() => changeLanguage("en")}>English</button>
-        <button type="button" onClick={() => { stopVoice(); setGateMode(state.name ? "unlock" : "setup"); }}>
-          <Shield aria-hidden="true" />{vi ? "Góc phụ huynh" : "Parent area"}
+        {(account || state.name) && <span className="v2-profile-name">{account?.childName || state.name}</span>}
+        <div className="v2-language-picker" role="group" aria-label={vi ? "Ngôn ngữ" : "Language"}>
+          <button type="button" lang="vi" aria-pressed={vi} onClick={() => changeLanguage("vi")}>Tiếng Việt</button>
+          <button type="button" lang="en" aria-pressed={!vi} onClick={() => changeLanguage("en")}>English</button>
+        </div>
+        <button className="v2-parent-entry" type="button" aria-label={vi ? "Góc phụ huynh" : "Parent area"} onClick={() => {
+          stopVoice();
+          if (!account) {
+            setShowLogin(true);
+            return;
+          }
+          void api.parentPinStatus().then(({ shared, configured }) => {
+            setGateShared(shared);
+            setGateNeedsProfile(!state.name);
+            setGateMode(!state.name || (shared && !configured) ? "setup" : "unlock");
+          }).catch((reason: unknown) => {
+            setAuthError(reason instanceof Error ? reason.message : "Không thể kiểm tra PIN phụ huynh.");
+          });
+        }}>
+          <Shield aria-hidden="true" /><span>{vi ? "Góc phụ huynh" : "Parent area"}</span>
         </button>
+        {account
+          ? <button type="button" className="v2-primary" onClick={() => { stopVoice(); void handleLogout(); }}>
+            <LogOut aria-hidden="true" />{vi ? "Đăng xuất" : "Sign out"}
+          </button>
+          : <button type="button" className="v2-primary" onClick={() => { stopVoice(); setShowLogin(true); }}>
+            <LogIn aria-hidden="true" />{vi ? "Đăng nhập" : "Sign in"}
+          </button>}
         {import.meta.env.VITE_SUPABASE_URL && <a href="?parent=cloud">{vi ? "Web phụ huynh" : "Parent portal"}</a>}
       </div>
     </header>
-    <nav aria-label={vi ? "Màn hình của con" : "Child screens"} className="v2-navigation">
+    {account && <nav aria-label={vi ? "Màn hình của con" : "Child screens"} className="v2-navigation">
       {links.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={screen === id ? "page" : undefined}
         onClick={() => { if (screen !== id) { stopVoice(); setScreen(id); } }}>
         <Icon aria-hidden="true" />{label}
       </button>)}
-    </nav>
+    </nav>}
     <main key={language} className="v2-main v2-child-content">
+      {account && authError && <p role="alert" className="v2-message">{authError}</p>}
       {loadError && <p role="status" className="v2-message">{vi ? "Dữ liệu cá nhân chưa kết nối. Con vẫn có thể dùng thẻ mặc định." : "Device data is unavailable. The default cards are still available."}</p>}
       {voiceError && <p role="status" className="v2-message">{voiceError}</p>}
       {screen === "aac" && <Board cards={cards} language={language} settings={state.settings} play={play} stopVoice={stopVoice} />}
@@ -318,11 +416,17 @@ export default function DeviceApp() {
           await reload();
         }} />}
     </main>
-    {gateMode && <Gate mode={gateMode} close={() => setGateMode(undefined)} onSuccess={(granted) => {
+    {gateMode && <Gate key={gateMode} mode={gateMode} shared={gateShared} needsProfile={gateNeedsProfile}
+      childName={account?.childName ?? ""}
+      close={() => setGateMode(undefined)} onSuccess={(granted) => {
       setGateMode(undefined);
       if (granted && !document.hidden) { activeToken.current = granted; setToken(granted); }
       else if (granted) void post("parent/lock", {}, { token: granted, keepalive: true }).catch(() => undefined);
-      else { stopVoice(); setScreen("aac"); void reload(); }
+      else {
+        stopVoice();
+        setScreen("aac");
+        void reload();
+      }
     }} />}
   </div>;
 }

@@ -7,6 +7,7 @@ export type Account = {
   email: string;
   childName: string;
   language: Language;
+  authProvider?: "local" | "supabase";
 };
 
 export type ApiCard = {
@@ -148,8 +149,22 @@ export const api = {
   session: () => request<{ user: Account | null }>("/api/auth/session"),
   login: (email: string, password: string) =>
     request<{ user: Account }>("/api/auth/login", { method: "POST", ...jsonBody({ email, password }) }),
+  updateProfile: (profile: Pick<Account, "name" | "childName" | "language">) =>
+    request<{ user: Account }>("/api/profile", { method: "PATCH", ...jsonBody(profile) }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>("/api/auth/password", {
+      method: "POST",
+      ...jsonBody({ currentPassword, newPassword }),
+    }),
   verifyPassword: (password: string) =>
     request<{ ok: boolean }>("/api/auth/verify", { method: "POST", ...jsonBody({ password }) }),
+  parentPinStatus: () =>
+    request<{ shared: boolean; configured: boolean }>("/api/auth/parent-pin/status"),
+  authorizeParentPin: (pin: string, confirmation?: string, childName?: string) =>
+    request<{ token: string }>("/api/auth/parent-pin", {
+      method: "POST",
+      ...jsonBody({ pin, confirmation, childName }),
+    }),
   register: (name: string, email: string, password: string, childName: string) =>
     request<{ user: Account }>("/api/auth/register", {
       method: "POST",

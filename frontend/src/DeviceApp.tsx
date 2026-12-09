@@ -3,20 +3,30 @@ import { BookOpen, CalendarDays, LogIn, LogOut, MessageCircle, MessagesSquare, M
 import { api } from "./api";
 import type { Account, Language } from "./api";
 import { AuthScreen } from "./App";
-import { CardImage, cardVoice, defaultCards, Practice, Scenarios, Today } from "./ChildActivities";
+import { CardImage, cardVoice, defaultCards, Scenarios, Today } from "./ChildActivities";
 import content from "./content.json";
 import { type Card, type DeviceState, dayKey, defaults, device, DeviceError, post } from "./deviceApi";
 import { DeviceAudio } from "./deviceAudio";
 import { DeviceParent } from "./DeviceParent";
+import { PracticeArea } from "./VocabularyReview";
 import { VoiceChat, type VoiceSession } from "./VoiceChat";
+import { ApprovedDay } from "./WeeklyPlan";
+import { bindProfile, hasProfileScope, profileLanguageKey, switchProfile } from "./profileContext";
 import "./device.css";
 
-const fallback: DeviceState = { name: null, settings: defaults, cards: [], schedule: [], branchEnabled: false, connected: false };
+const fallback: DeviceState = {
+  name: null, settings: defaults, cards: [], schedule: [], scenarios: [], branchEnabled: false, connected: false,
+};
+const aacPrompts: Record<string, string[]> = {
+  "": ["I", "want", "help"], I: ["want", "love", "help"], want: ["drink", "eat", "play"],
+  drink: ["water", "milk", "more"], eat: ["rice", "bread", "apple"],
+  play: ["friend", "more", "stop"], hurt: ["help", "mom", "dad"],
+};
 type Screen = "aac" | "chat" | "practice" | "scenario" | "schedule";
 type GateMode = "setup" | "unlock";
 
 function savedLanguage(): Language {
-  try { return localStorage.getItem("eve-device-language") === "en" ? "en" : "vi"; }
+  try { return localStorage.getItem(profileLanguageKey()) === "en" ? "en" : "vi"; }
   catch { return "vi"; }
 }
 
@@ -105,14 +115,30 @@ function Gate({ mode, shared, needsProfile, childName, close, onSuccess }: {
   </dialog>;
 }
 
-function Board({ cards, language, settings, play, stopVoice }: {
-  cards: Card[]; language: Language; settings: DeviceState["settings"];
+function Board({ cards, language, settings, play, stopVoice, signedIn, day }: {
+  cards: Card[]; language: Language; settings: DeviceState["settings"]; signedIn: boolean; day: string;
   play: (parts: ReturnType<typeof cardVoice>[], onStart?: () => void) => void; stopVoice: () => void;
 }) {
   const vi = language === "vi";
   const [category, setCategory] = useState("");
   const [sentence, setSentence] = useState<Card[]>([]);
+  const [prediction, setPrediction] = useState<{ sentence: Card[]; day: string; ids: string[] }>();
+  useEffect(() => {
+    if (!signedIn || sentence.length >= 5) return;
+    const request = new AbortController();
+    void device.suggestions(day, language, sentence.map((card) => card.id), request.signal).then(({ cardIds }) => {
+      if (!request.signal.aborted) setPrediction({ sentence, day, ids: cardIds });
+    }).catch(() => undefined);
+    return () => request.abort();
+  }, [day, language, sentence, signedIn]);
   const selected = cards.filter((card) => card[language] && (!category || category === card.category));
+  const last = sentence[sentence.length - 1]?.id ?? "";
+  const predicted = signedIn && prediction?.sentence === sentence && prediction.day === day ? prediction.ids : [];
+  const suggestionIds = new Set([...predicted, ...(aacPrompts[last] ?? ["more", "please", "thanks"])]);
+  const suggestions = [...suggestionIds].flatMap((id) => {
+    const card = cards.find((item) => item.id === id && !item.hidden && item[language]);
+    return card ? [card] : [];
+  }).slice(0, 3);
   const join = sentence.map((card) => card[language]).join(" ");
   const presses = useRef<Card[]>([]);
   const select = (card: Card) => {
@@ -139,12 +165,21 @@ function Board({ cards, language, settings, play, stopVoice }: {
       <div className="v2-actions">
         <button type="button" disabled={!sentence.length} className="v2-primary" onClick={() => {
           const id = crypto.randomUUID();
-          play(sentence.map((card) => cardVoice(card, language)), () => { void device.event("aac", id); });
+          play(sentence.map((card) => cardVoice(card, language)), () => {
+            if (signedIn) void device.event("aac", id, undefined, sentence.map((card) => card.id));
+          });
         }}><Volume2 aria-hidden="true" />{vi ? "Phát cả câu" : "Speak sentence"}</button>
         <button type="button" disabled={!sentence.length} onClick={() => erase(false)}>{vi ? "Bỏ thẻ cuối" : "Remove last card"}</button>
         <button type="button" disabled={!sentence.length} onClick={() => erase(true)}>{vi ? "Xóa cả câu" : "Clear sentence"}</button>
       </div>
     </div>
+    {sentence.length < 5 && suggestions.length > 0 && <section className="v2-panel v2-aac-suggestions" aria-labelledby="v2-aac-suggestions-title">
+      <h2 id="v2-aac-suggestions-title">{vi ? "EVE gợi ý" : "EVE suggests"}</h2>
+      <div className="v2-actions">{suggestions.map((card) => <button type="button"
+        className={`v2-suggested-card word-${card.kind}`} key={card.id} onClick={() => select(card)}>
+        <CardImage card={card} />{card[language]}
+      </button>)}</div>
+    </section>}
     <nav aria-label={vi ? "Chủ đề thẻ" : "Card topics"} className="v2-topics">
       <button type="button" aria-pressed={!category} onClick={() => setCategory("")}>{vi ? "Tất cả" : "All"}</button>
       {content.categories.map((group) => <button type="button" key={group.id} aria-pressed={category === group.id}
@@ -163,7 +198,7 @@ function Board({ cards, language, settings, play, stopVoice }: {
   </section>;
 }
 
-export default function DeviceApp() {
+export default function DeviceApp({ guestOnly = false }: { guestOnly?: boolean }) {
   const [state, setState] = useState(fallback);
   const [account, setAccount] = useState<Account | null>(null);
   const [showLogin, setShowLogin] = useState(false);
@@ -186,6 +221,7 @@ export default function DeviceApp() {
   const cards = [...defaultCards, ...state.cards];
 
   const reload = useCallback(async () => {
+    if (guestOnly) return;
     stateRequest.current?.abort();
     const request = new AbortController();
     stateRequest.current = request;
@@ -193,13 +229,21 @@ export default function DeviceApp() {
     setDay(today);
     try {
       const updated = await device.state(today, request.signal);
-      if (!request.signal.aborted) { stateDay.current = today; setState(updated); setLoadError(false); }
-    } catch {
+      if (!request.signal.aborted) {
+        bindProfile(updated.profileId);
+        stateDay.current = today; setState(updated); setLoadError(false);
+      }
+    } catch (reason) {
+      if (reason instanceof DeviceError && reason.status === 404 && new URLSearchParams(location.search).has("profile")) {
+        switchProfile();
+        return;
+      }
       if (!request.signal.aborted) setLoadError(true);
     }
-  }, []);
+  }, [guestOnly]);
 
   useEffect(() => {
+    if (guestOnly) return;
     let active = true;
     void api.session().then(({ user }) => {
       if (!active) return;
@@ -209,7 +253,7 @@ export default function DeviceApp() {
       if (active) setAuthError(reason instanceof Error ? reason.message : "Không thể kiểm tra phiên đăng nhập.");
     });
     return () => { active = false; };
-  }, []);
+  }, [guestOnly]);
 
   const stopVoice = useCallback(() => { audio.stop(); setVoiceError(""); }, [audio]);
   const play = useCallback((parts: ReturnType<typeof cardVoice>[], onStart?: () => void, rate = state.settings.rate) => {
@@ -239,7 +283,7 @@ export default function DeviceApp() {
     setScreen("aac");
     setLanguage("vi");
     setVoiceSession({ id: crypto.randomUUID(), turns: [] });
-    try { localStorage.removeItem("eve-device-language"); } catch { /* No persistent language to clear. */ }
+    try { localStorage.removeItem(profileLanguageKey()); } catch { /* No persistent language to clear. */ }
     closeParent(false);
   };
 
@@ -249,6 +293,7 @@ export default function DeviceApp() {
     setScreen("aac");
     setAuthError("");
     setShowLogin(false);
+    void reload();
   };
   const handleLogout = async () => {
     try {
@@ -263,6 +308,7 @@ export default function DeviceApp() {
       setShowLogin(false);
       setAuthError("");
       closeParent(false);
+      if (hasProfileScope()) switchProfile();
     } catch (reason) {
       setAuthError(reason instanceof Error ? reason.message : "Không thể đăng xuất.");
     }
@@ -275,14 +321,19 @@ export default function DeviceApp() {
   }, [reload, audio]);
   useEffect(() => {
     if (!account) return;
+    let active = true;
     const sync = () => {
-      if (navigator.onLine) void post("chat/sync").catch(() => undefined);
+      if (!navigator.onLine) return;
+      void post<{ status: string; changed?: boolean }>("sync").then((result) => {
+        if (active && result.status === "archived") { switchProfile(); return; }
+        if (active && result.changed) void reload();
+      }).catch(() => undefined);
     };
     window.addEventListener("online", sync);
     const timer = window.setInterval(sync, 30_000);
     sync();
-    return () => { window.removeEventListener("online", sync); window.clearInterval(timer); };
-  }, [account]);
+    return () => { active = false; window.removeEventListener("online", sync); window.clearInterval(timer); };
+  }, [account, reload]);
   useEffect(() => {
     const checkDay = () => { if (dayKey() !== day) void reload(); };
     const onVisibility = () => {
@@ -332,7 +383,7 @@ export default function DeviceApp() {
     if (next === language) return;
     stopVoice();
     setLanguage(next);
-    try { localStorage.setItem("eve-device-language", next); } catch { /* Still available for this tab. */ }
+    try { localStorage.setItem(profileLanguageKey(), next); } catch { /* Still available for this tab. */ }
   };
 
   if (showLogin && !account) return <AuthScreen
@@ -358,37 +409,50 @@ export default function DeviceApp() {
   ] as const;
   const links = account ? allLinks : allLinks.slice(0, 1);
   return <div className="v2-shell">
+    <a className="v2-skip" href="#eve-child-main">{vi ? "Đến nội dung chính" : "Skip to main content"}</a>
     <header className="v2-header">
       <a className="v2-brand" href="./"><MessageCircle aria-hidden="true" />EVE</a>
       <div className="v2-header-actions">
-        {(account || state.name) && <span className="v2-profile-name">{account?.childName || state.name}</span>}
+        {(account || state.name) && <span className="v2-profile-name">{state.name || account?.childName}</span>}
         <div className="v2-language-picker" role="group" aria-label={vi ? "Ngôn ngữ" : "Language"}>
           <button type="button" lang="vi" aria-pressed={vi} onClick={() => changeLanguage("vi")}>Tiếng Việt</button>
           <button type="button" lang="en" aria-pressed={!vi} onClick={() => changeLanguage("en")}>English</button>
         </div>
-        <button className="v2-parent-entry" type="button" aria-label={vi ? "Góc phụ huynh" : "Parent area"} onClick={() => {
+        {!guestOnly && <button className="v2-parent-entry" type="button" aria-label={vi ? "Góc phụ huynh" : "Parent area"} onClick={() => {
           stopVoice();
           if (!account) {
             setShowLogin(true);
             return;
           }
-          void api.parentPinStatus().then(({ shared, configured }) => {
+          stateRequest.current?.abort();
+          const request = new AbortController();
+          stateRequest.current = request;
+          const today = dayKey();
+          void Promise.all([api.parentPinStatus(), device.state(today, request.signal)]).then(([{ shared, configured }, updated]) => {
+            if (request.signal.aborted) return;
+            stateDay.current = today;
+            setDay(today);
+            setState(updated);
+            setLoadError(false);
             setGateShared(shared);
-            setGateNeedsProfile(!state.name);
-            setGateMode(!state.name || (shared && !configured) ? "setup" : "unlock");
+            setGateNeedsProfile(!updated.name);
+            setGateMode(!updated.name || (shared && !configured) ? "setup" : "unlock");
           }).catch((reason: unknown) => {
-            setAuthError(reason instanceof Error ? reason.message : "Không thể kiểm tra PIN phụ huynh.");
+            if (!request.signal.aborted) {
+              setAuthError(reason instanceof Error ? reason.message : "Không thể kiểm tra PIN phụ huynh.");
+            }
           });
         }}>
           <Shield aria-hidden="true" /><span>{vi ? "Góc phụ huynh" : "Parent area"}</span>
-        </button>
-        {account
+        </button>}
+        {!guestOnly && (account
           ? <button type="button" className="v2-primary" onClick={() => { stopVoice(); void handleLogout(); }}>
             <LogOut aria-hidden="true" />{vi ? "Đăng xuất" : "Sign out"}
           </button>
           : <button type="button" className="v2-primary" onClick={() => { stopVoice(); setShowLogin(true); }}>
             <LogIn aria-hidden="true" />{vi ? "Đăng nhập" : "Sign in"}
-          </button>}
+          </button>)}
+        {guestOnly && <a href="./">{vi ? "Mở EVE trực tuyến" : "Open EVE online"}</a>}
         {import.meta.env.VITE_SUPABASE_URL && <a href="?parent=cloud">{vi ? "Web phụ huynh" : "Parent portal"}</a>}
       </div>
     </header>
@@ -398,15 +462,22 @@ export default function DeviceApp() {
         <Icon aria-hidden="true" />{label}
       </button>)}
     </nav>}
-    <main key={language} className="v2-main v2-child-content">
+    <main key={language} id="eve-child-main" tabIndex={-1} className="v2-main v2-child-content">
       {account && authError && <p role="alert" className="v2-message">{authError}</p>}
       {loadError && <p role="status" className="v2-message">{vi ? "Dữ liệu cá nhân chưa kết nối. Con vẫn có thể dùng thẻ mặc định." : "Device data is unavailable. The default cards are still available."}</p>}
       {voiceError && <p role="status" className="v2-message">{voiceError}</p>}
-      {screen === "aac" && <Board cards={cards} language={language} settings={state.settings} play={play} stopVoice={stopVoice} />}
+      {screen === "aac" && <Board cards={cards} language={language} settings={state.settings} play={play} stopVoice={stopVoice}
+        signedIn={Boolean(account)} day={day} />}
       {screen === "chat" && !gateMode && <VoiceChat language={language} session={voiceSession} remember={setVoiceSession}
-        speak={(text) => play([{ text }])} replay={replay} stopVoice={stopVoice} />}
-      {screen === "practice" && !gateMode && <Practice language={language} play={play} stopVoice={stopVoice} />}
-      {screen === "scenario" && !gateMode && <Scenarios language={language} enabled={state.branchEnabled} play={play} stopVoice={stopVoice} />}
+        speak={(text) => play([{ text }])} replay={replay} stopVoice={stopVoice} openBoard={() => {
+          setScreen("aac"); requestAnimationFrame(() => document.getElementById("eve-child-main")?.focus());
+        }} />}
+      {screen === "practice" && !gateMode && <PracticeArea language={language} day={day} cards={cards}
+        play={play} stopVoice={stopVoice} />}
+      {screen === "scenario" && !gateMode && <Scenarios language={language} cards={cards} scenarios={state.scenarios}
+        play={play} stopVoice={stopVoice} />}
+      {screen === "schedule" && stateDay.current === day && state.weeklyToday?.[language] && <ApprovedDay
+        day={state.weeklyToday[language]} language={language} cards={cards} openBoard={() => setScreen("aac")} />}
       {screen === "schedule" && <Today key={day} language={language} cards={cards.filter((card) => card[language])}
         items={stateDay.current === day ? state.schedule : []}
         onMark={async (item) => {
@@ -414,6 +485,7 @@ export default function DeviceApp() {
           if (today !== stateDay.current) { await reload(); return; }
           await post("mark", { id: item.id, day: today, done: !item.done });
           await reload();
+          if (navigator.onLine) void post("sync").catch(() => undefined);
         }} />}
     </main>
     {gateMode && <Gate key={gateMode} mode={gateMode} shared={gateShared} needsProfile={gateNeedsProfile}

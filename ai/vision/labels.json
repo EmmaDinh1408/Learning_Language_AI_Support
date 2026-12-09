@@ -1,0 +1,82 @@
+[
+  {
+    "id": "apple",
+    "vi": "Táo",
+    "en": "Apple"
+  },
+  {
+    "id": "banana",
+    "vi": "Chuối",
+    "en": "Banana"
+  },
+  {
+    "id": "rice",
+    "vi": "Cơm",
+    "en": "Rice"
+  },
+  {
+    "id": "milk",
+    "vi": "Sữa",
+    "en": "Milk"
+  },
+  {
+    "id": "water",
+    "vi": "Nước",
+    "en": "Water"
+  },
+  {
+    "id": "bread",
+    "vi": "Bánh mì",
+    "en": "Bread"
+  },
+  {
+    "id": "spoon",
+    "vi": "Thìa",
+    "en": "Spoon"
+  },
+  {
+    "id": "bowl",
+    "vi": "Bát",
+    "en": "Bowl"
+  },
+  {
+    "id": "shirt",
+    "vi": "Áo",
+    "en": "Shirt"
+  },
+  {
+    "id": "shoe",
+    "vi": "Giày",
+    "en": "Shoe"
+  },
+  {
+    "id": "backpack",
+    "vi": "Cặp sách",
+    "en": "Backpack"
+  },
+  {
+    "id": "book",
+    "vi": "Sách",
+    "en": "Book"
+  },
+  {
+    "id": "ball",
+    "vi": "Bóng đá",
+    "en": "Soccer ball"
+  },
+  {
+    "id": "car",
+    "vi": "Xe ô tô",
+    "en": "Car"
+  },
+  {
+    "id": "teddy",
+    "vi": "Gấu bông",
+    "en": "Teddy bear"
+  },
+  {
+    "id": "toothbrush",
+    "vi": "Bàn chải đánh răng",
+    "en": "Toothbrush"
+  }
+]

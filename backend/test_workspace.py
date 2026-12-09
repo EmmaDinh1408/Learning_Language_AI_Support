@@ -90,6 +90,149 @@ class DeviceApiTests(unittest.TestCase):
         self.assertFalse(guest_state["schedule"])
         self.assertEqual(self.request("setup", {}, Origin="http://other.test")[0], 403)
 
+    def test_smart_aac_uses_longest_context_and_respects_consent(self):
+        gate = self.setup_profile()
+        search = {"day": DAY, "locale": "vi", "prefix": ["I", "want", "drink"]}
+        self.assertEqual(self.request("aac/suggestions", search, authenticated=False)[0], 401)
+        self.assertEqual(self.request("aac/suggestions", search)[1], {"cardIds": []})
+        self.assertEqual(self.request("parent/privacy", {"history": True, "ai": False}, gate)[0], 200)
+        entries = [["want", "drink", "milk"]] * 4 + [["I", "want", "drink", "water"]]
+        for card_ids in entries:
+            self.assertTrue(self.request("event", {
+                "id": str(uuid.uuid4()), "kind": "aac", "day": DAY, "cardIds": card_ids,
+            })[1]["recorded"])
+        self.assertEqual(self.request("aac/suggestions", search)[1]["cardIds"][:2], ["water", "milk"])
+        self.assertEqual(self.request("aac/suggestions", {**search, "day": "2027-01-01"})[1]["cardIds"], [])
+        self.assertEqual(self.request("aac/suggestions", {**search, "prefix": ["drink"] * 5})[0], 400)
+        self.assertEqual(self.request("parent/privacy", {"history": False, "ai": False}, gate)[0], 200)
+        self.assertEqual(self.request("aac/suggestions", search)[1]["cardIds"], [])
+
+    def test_scenario_draft_publish_edit_and_hidden_cards(self):
+        gate = self.setup_profile()
+        card = {"operation": "save", "vi": "Bình nước", "en": "Flask", "category": "food", "kind": "noun"}
+        self.assertEqual(self.request("parent/card", card, gate)[0], 200)
+        state_path = f"state?day={DAY}"
+        parent_path = f"parent/state?day={DAY}"
+        custom_id = self.request(state_path)[1]["cards"][0]["id"]
+        draft = {
+            "operation": "save", "vi": "Bữa nhẹ", "en": "Snack time",
+            "question": {"vi": "Con chọn gì?", "en": "What would you like?"},
+            "followup": {"vi": "Con muốn thêm không?", "en": "Would you like more?"},
+            "options": [
+                {"id": custom_id, "branches": [{"vi": "Con chọn nước.", "en": "You picked water."}]},
+                {"id": "apple", "branches": [{"vi": "Con chọn táo.", "en": "You picked an apple."}]},
+            ],
+            "end": ["more", "stop"],
+        }
+        self.assertEqual(self.request("parent/scenario", draft)[0], 403)
+        self.assertEqual(self.request("parent/scenario", {**draft, "en": ""}, gate)[0], 400)
+        self.assertEqual(self.request("parent/scenario", {**draft, "options": draft["options"][:1]}, gate)[0], 400)
+        self.assertEqual(self.request("parent/scenario", draft, gate)[0], 200)
+        self.assertFalse(self.request(state_path)[1]["scenarios"])
+        scenario = self.request(parent_path, token=gate)[1]["scenarios"][0]
+        story_id = scenario["id"]
+        for command in ("publish", "unpublish", "publish"):
+            self.assertEqual(self.request("parent/scenario", {"operation": command, "id": story_id}, gate)[0], 200)
+            self.assertEqual(bool(self.request(state_path)[1]["scenarios"]), command == "publish")
+        self.assertFalse(self.request(state_path, authenticated=False)[1]["scenarios"])
+        self.assertEqual(self.request("parent/scenario", {**draft, "id": story_id, "vi": "Bữa nhẹ mới"}, gate)[0], 200)
+        self.assertFalse(self.request(state_path)[1]["scenarios"])
+        self.assertEqual(self.request("parent/scenario", {"operation": "publish", "id": story_id}, gate)[0], 200)
+        self.assertEqual(self.request("parent/card", {"operation": "hide", "id": custom_id}, gate)[0], 200)
+        self.assertFalse(self.request(state_path)[1]["scenarios"])
+        self.assertEqual(self.request("parent/scenario", {"operation": "publish", "id": story_id}, gate)[0], 400)
+        self.assertEqual(self.request("parent/scenario", {"operation": "delete", "id": story_id}, gate)[0], 200)
+        self.assertFalse(self.request(parent_path, token=gate)[1]["scenarios"])
+
+    def test_progress_insights_count_days_not_number_of_interactions(self):
+        gate = self.setup_profile()
+        self.assertEqual(self.request("parent/privacy", {"history": True, "ai": False}, gate)[0], 200)
+        for day in (DAY, DAY, "2026-11-22", "2026-11-16", "2026-11-15"):
+            self.assertEqual(self.request("event", {"id": str(uuid.uuid4()), "kind": "aac", "day": day})[0], 200)
+        self.assertTrue(self.request("learning/review", {
+            "day": "2026-11-28", "locale": "vi", "cardId": "eat", "rating": "remembered",
+        })[1]["recorded"])
+        state = self.request(f"parent/state?day={DAY}", token=gate)[1]
+        self.assertEqual(state["activeDays"], {"current": 2, "previous": 2})
+
+    def test_learning_uses_recent_card_activity_only_when_history_is_enabled(self):
+        path = f"learning?day={DAY}&locale=vi"
+        review = {"day": DAY, "locale": "vi", "cardId": "eat", "rating": "again"}
+        self.assertEqual(self.request(path, authenticated=False)[0], 401)
+        self.assertEqual(self.request("learning/review", review, authenticated=False)[0], 401)
+        gate = self.setup_profile()
+        self.assertEqual(self.request("learning/review", review)[0], 409)
+        self.assertFalse(self.request(path)[1]["personalized"])
+        self.assertEqual(self.request("parent/privacy", {"history": True, "ai": False}, gate)[0], 200)
+        for kind, outcome, cards in (("aac", None, ["wash", "wash", "eat"]), ("practice", "unavailable", ["eat"])):
+            self.assertTrue(self.request("event", {
+                "kind": kind, "day": DAY, "id": str(uuid.uuid4()), "outcome": outcome, "cardIds": cards,
+            })[1]["recorded"])
+        fresh = self.request(path)[1]
+        self.assertTrue(fresh["personalized"])
+        self.assertEqual({item["cardId"] for item in fresh["items"][:2]}, {"wash", "eat"})
+        self.assertTrue(all(item["reason"] == "familiar" for item in fresh["items"][:2]))
+        self.assertEqual(self.request(f"parent/state?day={DAY}")[0], 403)
+        usage = self.request(f"parent/state?day={DAY}", token=gate)[1]["cardUsage"]
+        self.assertEqual(usage["wash"][DAY], {"aac": 2, "practice": 0, "review": 0})
+        self.assertEqual(usage["eat"][DAY], {"aac": 1, "practice": 1, "review": 0})
+        self.assertEqual(self.request("parent/privacy", {"history": False, "ai": False}, gate)[0], 200)
+        preview = self.request(path)[1]
+        self.assertFalse(preview["personalized"])
+        self.assertTrue(all(item["reason"] == "new" for item in preview["items"]))
+
+    def test_review_intervals_are_localized_idempotent_and_cleared_with_history(self):
+        gate = self.setup_profile()
+        self.assertEqual(self.request("parent/privacy", {"history": True, "ai": False}, gate)[0], 200)
+        review = {"day": DAY, "locale": "vi", "cardId": "eat", "rating": "remembered"}
+        wrote = self.request("learning/review", review)[1]
+        self.assertTrue(wrote["recorded"])
+        self.assertEqual(wrote["completed"], 1)
+        self.assertEqual(len(wrote["items"]), 4)
+        self.assertFalse(self.request("learning/review", {**review, "rating": "again"})[1]["recorded"])
+        self.assertFalse(self.request("learning/review", {**review, "day": "2026-11-30"})[1]["recorded"])
+        self.assertTrue(self.request("learning/review", {**review, "locale": "en", "rating": "again"})[1]["recorded"])
+        english = self.request("learning?day=2026-11-30&locale=en")[1]
+        self.assertEqual(english["items"][0], {"cardId": "eat", "reason": "due", "dueDay": "2026-11-30"})
+        vietnamese = self.request("learning?day=2026-12-01&locale=vi")[1]
+        self.assertEqual(vietnamese["items"][0], {"cardId": "eat", "reason": "due", "dueDay": "2026-12-01"})
+        self.assertTrue(self.request("learning/review", {**review, "day": "2026-12-01"})[1]["recorded"])
+        due = self.request("learning?day=2026-12-05&locale=vi")[1]["items"][0]
+        self.assertEqual(due["dueDay"], "2026-12-05")
+        self.assertTrue(self.request("learning/review", {**review, "day": "2026-12-05", "rating": "again"})[1]["recorded"])
+        self.assertEqual(self.request("learning?day=2026-12-06&locale=vi")[1]["items"][0]["dueDay"], "2026-12-06")
+        self.assertEqual(self.request("parent/erase", {"scope": "history", "pin": PIN}, gate)[0], 200)
+        self.assertFalse(self.request(f"parent/state?day={DAY}", token=gate)[1]["cardUsage"])
+        self.assertEqual(self.request(f"learning?day={DAY}&locale=vi")[1]["completed"], 0)
+
+    def test_daily_plan_excludes_hidden_cards_and_caps_persisted_reviews(self):
+        gate = self.setup_profile()
+        self.assertEqual(self.request("parent/privacy", {"history": True, "ai": False}, gate)[0], 200)
+        card = {"operation": "save", "vi": "Xe đồ chơi", "en": "", "category": "activity", "kind": "noun"}
+        self.assertEqual(self.request("parent/card", card, gate)[0], 200)
+        card_id = self.request(f"state?day={DAY}")[1]["cards"][0]["id"]
+        self.assertEqual(self.request("learning/review", {
+            "day": DAY, "locale": "en", "cardId": card_id, "rating": "again",
+        })[0], 404)
+        self.assertEqual(self.request("parent/card", {"operation": "hide", "id": card_id}, gate)[0], 200)
+        self.assertEqual(self.request("learning/review", {
+            "day": DAY, "locale": "vi", "cardId": card_id, "rating": "again",
+        })[0], 404)
+        path = f"learning?day={DAY}&locale=vi"
+        items = self.request(path)[1]["items"]
+        planned = {item["cardId"] for item in items}
+        for item in items:
+            self.assertTrue(self.request("learning/review", {
+                "day": DAY, "locale": "vi", "cardId": item["cardId"], "rating": "again",
+            })[1]["recorded"])
+        complete = self.request(path)[1]
+        self.assertEqual(complete["completed"], 5)
+        self.assertEqual(complete["items"], [])
+        extra = next(card["id"] for card in CONTENT["cards"] if card["id"] not in planned)
+        self.assertFalse(self.request("learning/review", {
+            "day": DAY, "locale": "vi", "cardId": extra, "rating": "again",
+        })[1]["recorded"])
+
     def test_gate_lockout_persists_after_restart_and_expired_tokens_are_rejected(self):
         with patch("backend.workspace.time.time", return_value=100):
             token = self.setup_profile()
@@ -147,6 +290,40 @@ class DeviceApiTests(unittest.TestCase):
         self.assertEqual(self.request("mark", {**mark, "done": False})[0], 200)
         self.assertFalse(self.request(f"state?day={DAY}")[1]["schedule"][0]["done"])
 
+    def test_weekly_plan_requires_pin_and_only_approved_days_reach_the_child(self):
+        gate = self.setup_profile()
+        day = "2026-12-08"
+        week = "2026-12-07"
+        parent = f"parent/week?day={day}&locale=vi"
+        self.assertEqual(self.request(parent)[0], 403)
+        plan = self.request(parent, token=gate)[1]
+        self.assertEqual((plan["week"], len(plan["suggestion"]), plan["revision"]), (week, 7, 0))
+        days = [{"goal": "needs", "cards": ["water"]} for _ in range(7)]
+        body = {"week": week, "locale": "vi", "days": days, "revision": 0}
+        self.assertEqual(self.request("parent/week", {**body, "operation": "save"}, gate)[0], 200)
+        self.assertEqual(self.request(f"state?day={day}")[1]["weeklyToday"], {})
+        self.assertEqual(self.request("parent/week", {**body, "operation": "approve"}, gate)[0], 409)
+        self.assertEqual(self.request("parent/week", {**body, "operation": "approve", "revision": 1}, gate)[0], 200)
+        self.assertEqual(self.request(f"state?day={day}")[1]["weeklyToday"]["vi"]["cards"][0]["id"], "water")
+        self.assertEqual(self.request(f"state?day={day}", authenticated=False)[1]["weeklyToday"], {})
+        updated = [{"goal": "rest", "cards": []} for _ in range(7)]
+        self.assertEqual(self.request("parent/week", {**body, "days": updated, "operation": "save", "revision": 2}, gate)[0], 200)
+        self.assertEqual(self.request(f"state?day={day}")[1]["weeklyToday"]["vi"]["goal"], "needs")
+        self.assertEqual(self.request("parent/week", {**body, "operation": "withdraw", "revision": 3}, gate)[0], 200)
+        self.assertEqual(self.request(f"state?day={day}")[1]["weeklyToday"], {})
+
+    def test_schedule_steps_keep_existing_activities_and_validate_card_ids(self):
+        gate = self.setup_profile()
+        saved = {"id": "wake", "operation": "save", "vi": "Vệ sinh", "en": "Get ready", "cardId": "wash"}
+        steps = [{"vi": "Rửa tay", "en": "Wash hands", "cardId": "wash"},
+                 {"vi": "Chuẩn bị khăn", "en": "Get a towel", "cardId": None}]
+        self.assertEqual(self.request("parent/schedule", {**saved, "steps": steps}, gate)[0], 200)
+        self.assertEqual(self.request("parent/schedule", saved, gate)[0], 200)
+        activity = next(item for item in self.request(f"state?day={DAY}")[1]["schedule"] if item["id"] == "wake")
+        self.assertEqual(activity["steps"], steps)
+        self.assertEqual(self.request("parent/schedule", {**saved, "steps": [{"vi": "A", "cardId": "forged"}]}, gate)[0], 400)
+        self.assertEqual(self.request("mark", {"id": "wake", "done": True, "day": DAY})[0], 200)
+
     def test_history_is_opt_in_deduplicated_and_reset_is_atomic(self):
         gate = self.setup_profile()
         event = {"id": str(uuid.uuid4()), "kind": "practice", "day": "2026-11-23", "outcome": "matched"}
@@ -165,43 +342,132 @@ class DeviceApiTests(unittest.TestCase):
         self.assertEqual(self.request(f"parent/state?day={DAY}", token=gate)[0], 403)
         self.setup_profile()
 
-    def test_ai_checks_current_consent_and_branch_allowlist(self):
+    def test_child_ai_stays_local_with_a_connected_account_and_legacy_consent(self):
         gate = self.setup_profile()
         account = self.server.workspace.account
+        session = Session("access", str(uuid.uuid4()))
+        credentials = {"email": "demo@example.test", "password": "example"}
+        with patch.object(account, "login", return_value=session):
+            self.assertEqual(self.request("parent/connect", credentials, gate)[0], 200)
+        with self.database.connect() as connection:
+            connection.execute("UPDATE device_profile SET ai = 1")
+            connection.execute("INSERT INTO companion_settings(profile_id, online_ai) VALUES(1, 1)")
         choice = {"scenarioId": "breakfast", "turnId": "start", "optionId": "milk", "locale": "vi"}
-        self.assertIsNone(self.request("branch", choice)[1]["branchId"])
-        self.assertEqual(self.request("branch", {**choice, "optionId": "hidden"})[0], 422)
-        with patch.object(account, "login", return_value=Session("fake-token")):
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "unused-test-key"}), patch.object(account, "_post") as remote:
+            self.assertEqual(self.request("branch", choice), (200, {"branchId": None}))
+            self.assertEqual(self.request("branch", {**choice, "optionId": "hidden"})[0], 422)
+            turn = {"id": str(uuid.uuid4()), "sessionId": str(uuid.uuid4()), "locale": "vi", "text": "2 + 3"}
+            self.assertEqual(self.request("chat/turn", turn)[1]["provider"], "fallback")
+            remote.assert_not_called()
+        self.assertFalse(self.request("chat/parent", token=gate)[1]["onlineAi"])
+        self.assertFalse(self.request(f"parent/state?day={DAY}", token=gate)[1]["ai"])
+        self.assertEqual(self.request("parent/privacy", {"history": False, "ai": True}, gate)[0], 409)
+        self.assertEqual(self.request("chat/parent/settings", {
+            "saveHistory": False, "cloudSync": False, "onlineAi": True,
+        }, gate)[0], 409)
+
+    def test_card_details_are_local_and_workspace_sync_is_opt_in(self):
+        gate = self.setup_profile()
+        account = self.server.workspace.account
+        owner = str(uuid.uuid4())
+        with patch.object(account, "login", return_value=Session("access", owner)):
             self.assertEqual(self.request("parent/connect", {"email": "demo@example.test", "password": "example"}, gate)[0], 200)
-        self.assertIsNone(self.request("branch", choice)[1]["branchId"])
-        self.assertEqual(self.request("parent/privacy", {"history": False, "ai": True}, gate)[0], 200)
-        with patch.object(account, "branch", return_value="anything"):
-            self.assertIsNone(self.request("branch", choice)[1]["branchId"])
-        with patch.object(account, "branch", return_value="milk_confirm"):
-            self.assertEqual(self.request("branch", choice)[1]["branchId"], "milk_confirm")
-        started, release = threading.Event(), threading.Event()
-        answers = []
+        event = {"id": str(uuid.uuid4()), "kind": "aac", "day": DAY, "cardIds": ["eat", "wash", "eat"]}
+        self.assertFalse(self.request("event", event)[1]["recorded"])
+        self.assertEqual(self.request("parent/privacy", {"history": True, "ai": False}, gate)[0], 200)
+        self.assertTrue(self.request("event", event)[1]["recorded"])
+        self.assertFalse(self.request("event", event)[1]["recorded"])
+        self.assertEqual(self.request("event", {**event, "cardIds": ["invented"]})[0], 400)
+        practice = {"id": str(uuid.uuid4()), "kind": "practice", "day": DAY, "outcome": "matched", "cardIds": ["eat"]}
+        self.assertTrue(self.request("event", practice)[1]["recorded"])
+        self.assertTrue(self.request("learning/review", {
+            "day": DAY, "locale": "vi", "cardId": "eat", "rating": "remembered",
+        })[1]["recorded"])
+        with self.database.connect() as connection:
+            for item in (event, practice):
+                row = connection.execute("SELECT card_ids FROM device_events WHERE id = ?", (item["id"],)).fetchone()
+                self.assertEqual(json.loads(row["card_ids"]), item["cardIds"])
+        def cloud(method, path, _body, _session):
+            if method == "GET" and path.startswith("eve_device_workspace?"):
+                return [{"child_name": "An", "updated_at": "2099-01-01", "history_enabled": True, "ai_enabled": True}]
+            return []
 
-        def delayed_branch(*_arguments):
-            started.set()
-            if not release.wait(3):
-                raise RuntimeError("Timed out waiting to release the branch")
-            return "milk_confirm"
+        self.assertEqual(self.request("parent/privacy", {"history": False, "ai": False}, gate)[0], 200)
+        with patch.object(account, "data", side_effect=cloud) as remote:
+            self.assertEqual(self.request("sync", {})[1]["status"], "off")
+            remote.assert_not_called()
+            self.assertEqual(self.request("parent/workspace-sync", {"enabled": True})[0], 403)
+            self.assertEqual(self.request("parent/workspace-sync", {"enabled": True}, gate)[0], 200)
+            self.assertEqual(self.request("sync", {})[1]["status"], "synced")
+            self.assertNotIn("card_ids", str(remote.call_args_list))
+            self.assertNotIn("card_reviews", str(remote.call_args_list))
+            self.assertNotIn("remembered", str(remote.call_args_list))
+            state = self.request(f"parent/state?day={DAY}", token=gate)[1]
+            self.assertEqual(state["name"], "An")
+            self.assertFalse(state["history"])
+            self.assertFalse(state["ai"])
+            self.assertEqual(self.request("parent/workspace-sync", {"enabled": False}, gate)[0], 200)
+            remote.reset_mock()
+            self.assertEqual(self.request("sync", {})[1]["status"], "off")
+            remote.assert_not_called()
 
-        with patch.object(account, "branch", side_effect=delayed_branch):
-            worker = threading.Thread(target=lambda: answers.append(self.request("branch", choice)[1]))
-            worker.start()
-            try:
-                self.assertTrue(started.wait(3))
-                self.assertEqual(self.request("parent/privacy", {"history": False, "ai": False}, gate)[0], 200)
-            finally:
-                release.set()
-                worker.join(timeout=4)
-            self.assertEqual(answers, [{"branchId": None}])
-        self.assertEqual(self.request("parent/privacy", {"history": False, "ai": True}, gate)[0], 200)
-        with patch.object(account, "branch", side_effect=ScenarioServiceError(401, "Expired")):
-            self.assertIsNone(self.request("branch", choice)[1]["branchId"])
-        self.assertFalse(self.request(f"parent/state?day={DAY}", token=gate)[1]["connected"])
+    def test_erasing_synced_usage_while_offline_converges_on_reconnection(self):
+        gate = self.setup_profile()
+        account = self.server.workspace.account
+        owner = str(uuid.uuid4())
+        old, new = str(uuid.uuid4()), str(uuid.uuid4())
+        account.replace(Session("access", owner))
+        self.assertEqual(self.request("parent/workspace-sync", {"enabled": True}, gate)[0], 200)
+        self.assertEqual(self.request("parent/privacy", {"history": True, "ai": False}, gate)[0], 200)
+        self.assertTrue(self.request("event", {"id": old, "kind": "aac", "day": DAY, "cardIds": ["water"]})[1]["recorded"])
+        self.assertEqual(self.request("parent/erase", {"scope": "history", "pin": PIN}, gate)[0], 200)
+        with patch.object(account, "data", side_effect=ScenarioServiceError(503, "Offline")):
+            self.assertEqual(self.request("sync", {})[1]["status"], "pending")
+        state_path = f"parent/state?day={DAY}"
+        self.assertEqual(self.request(state_path, token=gate)[1]["days"][DAY]["aac"], 0)
+        self.assertTrue(self.request("event", {"id": new, "kind": "aac", "day": DAY})[1]["recorded"])
+        remote = {"cutoff": 0}
+        uploaded = []
+
+        def rpc(name, body, session):
+            self.assertEqual(name, "eve_clear_device_history")
+            remote["cutoff"] = body["cutoff"]
+            return remote["cutoff"]
+
+        def data(method, path, body, session):
+            if path.startswith("eve_device_history_deletions?"):
+                return [{"through": remote["cutoff"]}] if remote["cutoff"] else []
+            if path.startswith("eve_device_events?"):
+                if method == "POST":
+                    uploaded.extend(entry["id"] for entry in body)
+                    self.assertTrue(all(entry["created_at"] > remote["cutoff"] for entry in body))
+                    return []
+                return [{"id": old, "kind": "aac", "outcome": None, "local_day": DAY, "created_at": remote["cutoff"]}]
+            return []
+
+        with patch.object(account, "rpc", side_effect=rpc) as request_clear, patch.object(account, "data", side_effect=data):
+            self.assertEqual(self.request("sync", {})[1]["status"], "synced")
+            self.assertEqual(self.request("sync", {})[1]["status"], "synced")
+            request_clear.assert_called_once()
+        self.assertEqual(uploaded, [new])
+        self.assertEqual(self.request(state_path, token=gate)[1]["days"][DAY]["aac"], 1)
+
+    def test_pending_history_deletion_remains_scoped_after_switching_accounts(self):
+        gate = self.setup_profile()
+        account = self.server.workspace.account
+        first, second = str(uuid.uuid4()), str(uuid.uuid4())
+        account.replace(Session("first", first))
+        self.assertEqual(self.request("parent/workspace-sync", {"enabled": True}, gate)[0], 200)
+        self.assertEqual(self.request("parent/erase", {"scope": "history", "pin": PIN}, gate)[0], 200)
+        account.replace(Session("second", second))
+        self.assertEqual(self.request("parent/workspace-sync", {"enabled": True}, gate)[0], 200)
+        with patch.object(account, "rpc") as rpc, patch.object(account, "data", return_value=[]) as data:
+            self.assertEqual(self.request("sync", {})[1]["status"], "synced")
+            rpc.assert_not_called()
+            self.assertTrue(all(call.args[-1].owner_id == second for call in data.call_args_list))
+        with self.database.connect() as connection:
+            pending = connection.execute("SELECT owner_id, dirty FROM device_history_deletions").fetchall()
+            self.assertEqual([tuple(row) for row in pending], [(first, 1)])
 
     def test_header_account_status_follows_sign_in_and_sign_out(self):
         state_path = f"state?day={DAY}"
@@ -349,6 +615,28 @@ class DeviceApiTests(unittest.TestCase):
             "X-Eve-Parent": gate, "Cookie": self.auth_cookie,
         })) as response:
             self.assertEqual(response.read(), base64.b64decode(audio))
+
+    def test_chat_deletion_removes_recording_transcript_and_memories_from_sync_payload(self):
+        owner = str(uuid.uuid4())
+        gate = self.setup_profile()
+        account = self.server.workspace.account
+        with patch.object(account, "login", return_value=Session("access", owner)):
+            self.assertEqual(self.request("parent/connect", {"email": "demo@example.test", "password": "example"}, gate)[0], 200)
+        options = {"saveHistory": True, "cloudSync": True, "onlineAi": False}
+        self.assertEqual(self.request("chat/parent/settings", options, gate)[0], 200)
+        turn = {"id": str(uuid.uuid4()), "sessionId": str(uuid.uuid4()), "locale": "en", "text": "I like trains", "audio": voice_fixture()}
+        with patch("model.companion.reply", return_value=CompanionReply("Trains are fun.", "local")):
+            self.assertTrue(self.request("chat/turn", turn)[1]["saved"])
+        self.assertTrue(self.request("chat/parent", token=gate)[1]["turns"][0]["has_audio"])
+        self.assertEqual(self.request("parent/erase", {"scope": "history", "pin": PIN}, gate)[0], 200)
+        with patch.object(account, "data", return_value=[]) as cloud:
+            self.assertEqual(self.request("chat/sync", {})[1]["status"], "synced")
+        records = {call.args[1].split("?", 1)[0]: call.args[2] for call in cloud.call_args_list if call.args[0] == "POST"}
+        deleted_turn = records["eve_chat_turns"]
+        deleted_memory = records["eve_chat_memories"]
+        self.assertTrue(deleted_turn["deleted"] and deleted_memory["deleted"])
+        self.assertEqual((deleted_turn["child"], deleted_turn["eve"], deleted_turn["audio"], deleted_memory["fact"]),
+                         ("", "", None, ""))
 
 
 class BundledContentTests(unittest.TestCase):

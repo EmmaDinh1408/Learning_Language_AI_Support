@@ -319,7 +319,7 @@ export function AuthScreen({
             </button>
             {onGuest && (
               <button className="primary auth-submit" type="button" onClick={onGuest} disabled={busy}>
-                Tiếp tục với vai trò trẻ (chỉ bảng thẻ)
+                Tiếp tục mà không đăng nhập (chỉ bảng thẻ)
               </button>
             )}
             <p className="terms">

@@ -1,0 +1,15 @@
+{
+  "id": "./?mode=pwa",
+  "name": "EVE · Cùng con cất lời",
+  "short_name": "EVE AAC",
+  "lang": "vi",
+  "start_url": "./?mode=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5faff",
+  "theme_color": "#eaf5ff",
+  "icons": [
+    { "src": "eve-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "eve-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

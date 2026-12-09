@@ -1,0 +1,74 @@
+[
+  {
+    "id": "apple-studio",
+    "label": "apple",
+    "file": "Apple-002.jpg",
+    "author": "Amada44",
+    "license": "Public domain (author dedication)",
+    "sha256": "48841a24c73dc917969427e861a5f924eb04930487c3585b82a279dfd18e1692"
+  },
+  {
+    "id": "apple-variety",
+    "label": "apple",
+    "file": "Red_Delicious_apple.jpg",
+    "author": "MYRONE D",
+    "license": "CC BY 2.0",
+    "sha256": "37d05100936e0e43d5923ae5b9704f770c5a210a945ad551e82a32f1804d1435"
+  },
+  {
+    "id": "banana-isolated",
+    "label": "banana",
+    "file": "Banana_isolated_on_white.jpg",
+    "author": "robin_24",
+    "license": "CC BY 2.0",
+    "sha256": "1d8bd772108aff29404afd2630e6097cc589eb3e79d98295f296fdb9cdaed952"
+  },
+  {
+    "id": "banana-sliced",
+    "label": "banana",
+    "file": "Cut_Bananas.jpg",
+    "author": "Alabama Extension (photo credit Janet Guynn)",
+    "license": "CC0 1.0",
+    "sha256": "4af34247ad532c1fd6143600223bcfb4cc20ac3b5cdaccae9526497b00a0ca71"
+  },
+  {
+    "id": "bread-indoor",
+    "label": "bread",
+    "file": "Photograph_of_Bread.jpg",
+    "author": "Loganm23",
+    "license": "CC0 1.0",
+    "sha256": "a1d6cc1ba9bcc6f6e945e97c8652ec3b8a886bd27766fde1a90e8d685b147c3b"
+  },
+  {
+    "id": "bread-sourdough",
+    "label": "bread",
+    "file": "Sliced_loaf_of_sourdough_bread.jpg",
+    "author": "Nutrition, Food Safety & Health",
+    "license": "CC0 1.0",
+    "sha256": "e270af19329e438df28dd68aeac325d4a97254f593660963077289136dbba538"
+  },
+  {
+    "id": "hammer",
+    "label": null,
+    "file": "Claw-hammer.jpg",
+    "author": "Evan-Amos",
+    "license": "Public domain (author dedication)",
+    "sha256": "fb40c677172dcdf10e90980c22caadc901e7623b4c5cab4a32f68b5718120d6e"
+  },
+  {
+    "id": "scissors",
+    "label": null,
+    "file": "Scissors_-_public_domain_01.jpg",
+    "author": "Oto Zapletal",
+    "license": "CC0 1.0",
+    "sha256": "34cf26f2b6cec2352927425f7eca318ddaffca5551875fec6f8a652e71a2c426"
+  },
+  {
+    "id": "table-tennis-racket",
+    "label": null,
+    "file": "Table_tennis_racket.jpg",
+    "author": "Samson Ssemakadde",
+    "license": "CC0 1.0",
+    "sha256": "abc8ad9c156eb8596dc46f4e6e3d99047bc80219c33d244c6e10d1eb750364ca"
+  }
+]

@@ -16,7 +16,7 @@ def _context(connection, chat):
     settings = chat._settings(connection)
     session = chat.account.session
     profile = connection.execute("SELECT salt FROM device_profile WHERE id = 1").fetchone()
-    if not profile or not settings or not settings["cloud_sync"] or not session:
+    if not chat.sync_active() or not profile or not settings or not settings["cloud_sync"] or not session:
         return None
     owner = settings["linked_owner"]
     if not owner or session.owner_id != owner:
@@ -24,17 +24,20 @@ def _context(connection, chat):
     return profile["salt"], owner
 
 
-def _send(chat, method, collection, query, body=None):
+def _send(chat, owner, method, collection, query, body=None):
     path = f"eve_chat_{collection}?" + urlencode(query)
     session = chat.account.session
-    if not session:
+    if not chat.sync_active() or not session or session.owner_id != owner:
         raise ScenarioServiceError(401, "Phiên tài khoản đã hết hạn.")
     try:
         return chat.account.data(method, path, body, session)
     except ScenarioServiceError as exc:
         if exc.status != 401:
             raise
-        return chat.account.data(method, path, body, chat.account.refresh(session))
+        updated = chat.account.refresh(session)
+        if not chat.sync_active():
+            raise ScenarioServiceError(409, "Đồng bộ hồ sơ đã dừng.")
+        return chat.account.data(method, path, body, updated)
 
 
 def _push(chat, collection, fields, context):
@@ -50,7 +53,7 @@ def _push(chat, collection, fields, context):
         payload["owner_id"] = context[1]
         if collection == "turns":
             payload["audio"] = base64.b64encode(row["audio"]).decode("ascii") if row["audio"] is not None else None
-        _send(chat, "POST", collection, {"on_conflict": "owner_id,id"}, payload)
+        _send(chat, context[1], "POST", collection, {"on_conflict": "owner_id,id"}, payload)
         with chat.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             if _context(connection, chat) == context:
@@ -66,7 +69,7 @@ def _pull(chat, collection, fields, context):
     if cursor:
         stamp, key = cursor["stamp"], cursor["last_id"]
         query["or"] = f"(server_updated.gt.{stamp},and(server_updated.eq.{stamp},id.gt.{key}))"
-    rows = _send(chat, "GET", collection, query)
+    rows = _send(chat, context[1], "GET", collection, query)
     if not isinstance(rows, list):
         raise ChatError(502, "Dữ liệu đồng bộ không hợp lệ.")
     for row in rows:
@@ -77,7 +80,8 @@ def _pull(chat, collection, fields, context):
             local = connection.execute(f"SELECT * FROM {table} WHERE id=?", (row["id"],)).fetchone()
         transfer = collection == "turns" and row["has_audio"] and not row["deleted"]
         if transfer and not (local and local["changed_at"] == row["changed_at"] and local["audio"]):
-            files = _send(chat, "GET", collection, {"id": f"eq.{row['id']}", "select": "audio,changed_at", "limit": "1"})
+            files = _send(chat, context[1], "GET", collection,
+                          {"id": f"eq.{row['id']}", "select": "audio,changed_at", "limit": "1"})
             if not files or files[0]["changed_at"] != row["changed_at"]:
                 return  # The next pass will see the newer revision.
             audio = recording(files[0]["audio"])

@@ -54,10 +54,10 @@ export function ChatHistory({ token, replay, close }: { token: string; replay: (
     finally { setBusy(false); }
   };
   if (!snapshot) return <p role="status">{error || "Đang mở lịch sử…"}</p>;
-  const patch = (update: Partial<Pick<History, "saveHistory" | "cloudSync" | "onlineAi">>) => {
+  const patch = (update: Partial<Pick<History, "saveHistory" | "cloudSync">>) => {
     void run(async () => {
       await post("chat/parent/settings", {
-        saveHistory: snapshot.saveHistory, cloudSync: snapshot.cloudSync, onlineAi: snapshot.onlineAi, ...update,
+        saveHistory: snapshot.saveHistory, cloudSync: snapshot.cloudSync, onlineAi: false, ...update,
       }, { token });
       if (update.cloudSync) await post("chat/sync");
     });
@@ -69,9 +69,7 @@ export function ChatHistory({ token, replay, close }: { token: string; replay: (
     <label className="v2-toggle"><input type="checkbox" disabled={busy || (!snapshot.cloudSync && !snapshot.canSync)} checked={snapshot.cloudSync}
       onChange={(event) => patch({ cloudSync: event.target.checked })} />Đồng bộ bản ghi và ghi nhớ lên tài khoản phụ huynh</label>
     {!snapshot.canSync && <p>Đăng nhập trong Quyền riêng tư để đồng bộ.</p>}
-    <label className="v2-toggle"><input type="checkbox" disabled={busy || !snapshot.canOnline} checked={snapshot.onlineAi}
-      onChange={(event) => patch({ onlineAi: event.target.checked })} />Cho phép AI trực tuyến xử lý văn bản hội thoại</label>
-    <p>AI trực tuyến dùng bản chữ, ngữ cảnh gần đây và sở thích liên quan để trả lời. Bản ghi giọng bé đồng bộ qua tùy chọn lưu trữ ở trên.</p>
+    <p>EVE xử lý hội thoại bằng bộ phản hồi ngoại tuyến.</p>
     {snapshot.cloudSync && <button type="button" disabled={busy} onClick={() => void run(async () => {
       const result = await post<{ status: string }>("chat/sync");
       setNotice(result.status === "synced" ? "Đã kiểm tra đồng bộ. Những lượt còn lại sẽ tiếp tục được gửi." :

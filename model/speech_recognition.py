@@ -115,11 +115,10 @@ def _transcribe_vietnamese(pcm: bytes) -> str:
     return stream.result.text.strip().lower()[:500]
 
 
-def transcribe_wav(audio: bytes, language: str) -> str:
-    """Transcribe a short mono 16 kHz PCM WAV without persisting its audio."""
+def read_speech_pcm(audio: bytes) -> bytes:
+    """Validate and unpack the mono 16 kHz PCM accepted by both runtimes."""
     if not isinstance(audio, bytes) or not audio or len(audio) > MAX_AUDIO_BYTES:
         raise InvalidSpeechAudio("Audio is empty or too large.")
-    model_path = _model_path(language)
 
     try:
         with wave.open(io.BytesIO(audio), "rb") as wav:
@@ -139,6 +138,13 @@ def transcribe_wav(audio: bytes, language: str) -> str:
                 raise InvalidSpeechAudio("Audio data is incomplete.")
     except (wave.Error, EOFError) as exc:
         raise InvalidSpeechAudio("Audio must be a valid WAV file.") from exc
+    return pcm
+
+
+def transcribe_wav(audio: bytes, language: str) -> str:
+    """Transcribe a short mono 16 kHz PCM WAV without persisting its audio."""
+    model_path = _model_path(language)
+    pcm = read_speech_pcm(audio)
 
     if language == "vi":
         try:

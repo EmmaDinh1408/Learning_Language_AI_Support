@@ -1,0 +1,227 @@
+{
+  "training_views": 32,
+  "training_sources": 16,
+  "validation": {
+    "known_correct": 12,
+    "known": 16,
+    "unknown_rejected": 8,
+    "unknown": 8
+  },
+  "test": {
+    "known_correct": 5,
+    "known": 16,
+    "unknown_rejected": 6,
+    "unknown": 8
+  },
+  "baseline": {
+    "known_correct": 2,
+    "known": 16,
+    "unknown_rejected": 7,
+    "unknown": 8
+  },
+  "total_ms": 578322,
+  "threshold": 0.40923956655336335,
+  "test_rows": [
+    {
+      "file": "test-apple.svg",
+      "label": "apple",
+      "baseline": null,
+      "candidate": "rice",
+      "probability": 0.257364,
+      "output": null
+    },
+    {
+      "file": "test-banana.svg",
+      "label": "banana",
+      "baseline": null,
+      "candidate": "shoe",
+      "probability": 0.191736,
+      "output": null
+    },
+    {
+      "file": "test-rice.svg",
+      "label": "rice",
+      "baseline": null,
+      "candidate": "shoe",
+      "probability": 0.16453,
+      "output": null
+    },
+    {
+      "file": "test-milk.svg",
+      "label": "milk",
+      "baseline": null,
+      "candidate": "book",
+      "probability": 0.170539,
+      "output": null
+    },
+    {
+      "file": "test-water.svg",
+      "label": "water",
+      "baseline": null,
+      "candidate": "water",
+      "probability": 0.125985,
+      "output": null
+    },
+    {
+      "file": "test-bread.svg",
+      "label": "bread",
+      "baseline": null,
+      "candidate": "book",
+      "probability": 0.185076,
+      "output": null
+    },
+    {
+      "file": "test-spoon.svg",
+      "label": "spoon",
+      "baseline": null,
+      "candidate": "spoon",
+      "probability": 0.227056,
+      "output": null
+    },
+    {
+      "file": "test-bowl.svg",
+      "label": "bowl",
+      "baseline": null,
+      "candidate": "spoon",
+      "probability": 0.16019,
+      "output": null
+    },
+    {
+      "file": "test-shirt.svg",
+      "label": "shirt",
+      "baseline": null,
+      "candidate": "shirt",
+      "probability": 0.287592,
+      "output": null
+    },
+    {
+      "file": "test-shoe.svg",
+      "label": "shoe",
+      "baseline": null,
+      "candidate": "shoe",
+      "probability": 0.234514,
+      "output": null
+    },
+    {
+      "file": "test-backpack.svg",
+      "label": "backpack",
+      "baseline": null,
+      "candidate": "backpack",
+      "probability": 0.295069,
+      "output": null
+    },
+    {
+      "file": "test-book.svg",
+      "label": "book",
+      "baseline": null,
+      "candidate": "book",
+      "probability": 0.905329,
+      "output": "book"
+    },
+    {
+      "file": "test-ball.svg",
+      "label": "ball",
+      "baseline": "Soccer ball",
+      "candidate": "ball",
+      "probability": 0.681857,
+      "output": "ball"
+    },
+    {
+      "file": "test-car.svg",
+      "label": "car",
+      "baseline": null,
+      "candidate": "car",
+      "probability": 0.768542,
+      "output": "car"
+    },
+    {
+      "file": "test-teddy.svg",
+      "label": "teddy",
+      "baseline": "Teddy bear",
+      "candidate": "teddy",
+      "probability": 0.529258,
+      "output": "teddy"
+    },
+    {
+      "file": "test-toothbrush.svg",
+      "label": "toothbrush",
+      "baseline": null,
+      "candidate": "toothbrush",
+      "probability": 0.4177,
+      "output": "toothbrush"
+    },
+    {
+      "file": "test-cat.svg",
+      "label": null,
+      "baseline": null,
+      "candidate": "car",
+      "probability": 0.441943,
+      "output": "car"
+    },
+    {
+      "file": "test-umbrella.svg",
+      "label": null,
+      "baseline": "Umbrella",
+      "candidate": "shoe",
+      "probability": 0.162791,
+      "output": null
+    },
+    {
+      "file": "test-tree.svg",
+      "label": null,
+      "baseline": null,
+      "candidate": "backpack",
+      "probability": 0.154229,
+      "output": null
+    },
+    {
+      "file": "test-chair.svg",
+      "label": null,
+      "baseline": null,
+      "candidate": "car",
+      "probability": 0.144854,
+      "output": null
+    },
+    {
+      "file": "test-bus.svg",
+      "label": null,
+      "baseline": null,
+      "candidate": "car",
+      "probability": 0.713967,
+      "output": "car"
+    },
+    {
+      "file": "test-flower.svg",
+      "label": null,
+      "baseline": null,
+      "candidate": "car",
+      "probability": 0.13959,
+      "output": null
+    },
+    {
+      "file": "test-clock.svg",
+      "label": null,
+      "baseline": null,
+      "candidate": "car",
+      "probability": 0.118376,
+      "output": null
+    },
+    {
+      "file": "test-cup.svg",
+      "label": null,
+      "baseline": null,
+      "candidate": "car",
+      "probability": 0.134036,
+      "output": null
+    }
+  ],
+  "manifest_sha256": "ea79c1006fe6dcd2dad7150002757ff30813d3e0c7d6958d6f7fed926cb399d7",
+  "head_sha256": "2d160eeb231012bee67eadc86b0c8d52141bf4d6d47b4cd893d5ef2a6ddff7fc",
+  "backbone": {
+    "model.json": "12e180771864a87473ae06988b8564d9fd077b11c1854030e90509917203cf6f",
+    "group1-shard1of4": "b837ab72b76b59e217750e0afed94b8f877fce7fff71b8d9cead71fc11612d8c",
+    "group1-shard2of4": "4b9b02a59ecfea1a698a576f1400e876170ef78abe0e06b16195ebfe2983f6d5",
+    "group1-shard3of4": "fab6533531d17b78ad67223c82d9a452263ccc4d309a20db91a5de3714aa6a00",
+    "group1-shard4of4": "617fd3639ac5cfb94a971bef032fcdfa7690816d524117f54a9cc693d0b2c5f4"
+  }
+}

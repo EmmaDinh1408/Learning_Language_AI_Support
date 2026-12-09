@@ -9,11 +9,11 @@ import urllib.request
 import uuid
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.server import ApiError, Database, EveHandler, EveServer
 from backend.scenario_account import Session
-from model.ollama_partner import OllamaModelMissing
 from model.speech_recognition import SpeechRuntimeUnavailable
 from model.speech_synthesis import SpeechSynthesisRuntimeUnavailable
 
@@ -41,8 +41,6 @@ class ApiTests(unittest.TestCase):
         cls.temp_dir.cleanup()
 
     def setUp(self):
-        self.provider_mode = patch.dict("os.environ", {"EVE_AI_PROVIDER": "rules"})
-        self.provider_mode.start()
         self.cookies = http.cookiejar.CookieJar()
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
         request = self.request(
@@ -55,9 +53,6 @@ class ApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(request[0], 201)
-
-    def tearDown(self):
-        self.provider_mode.stop()
 
     def request(self, path, body=None, method=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -127,18 +122,6 @@ class ApiTests(unittest.TestCase):
         status, progress = self.request("/api/progress")
         self.assertEqual(status, 200)
         self.assertEqual(progress["conversations"], 1)
-
-    def test_auto_assistant_reports_offline_fallback_when_qwen_is_missing(self):
-        with patch.dict("os.environ", {"EVE_AI_PROVIDER": "auto"}):
-            with patch("model.local_assistant.reply_with_ollama", side_effect=OllamaModelMissing):
-                status, reply = self.request(
-                    "/api/assistant/reply",
-                    {"text": "I want to play", "language": "en"},
-                )
-
-        self.assertEqual(status, 200)
-        self.assertEqual(reply["provider"], "rules")
-        self.assertIn("Qwen was not found", reply["notice"])
 
     def test_speech_audio_is_sent_only_to_local_transcriber_and_not_persisted(self):
         audio = self.short_wav()
@@ -398,6 +381,26 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.database.authenticate(email, "local-password-123")["email"], email)
         finally:
             identity.url, identity.key = previous_url, previous_key
+
+    def test_workspace_lan_access_requires_opt_in_and_matching_origin(self):
+        request = SimpleNamespace(
+            client_address=("192.168.1.25", 54321),
+            headers={
+                "Host": "192.168.1.10:8787",
+                "Origin": "http://192.168.1.10:8787",
+            },
+            server=SimpleNamespace(allow_lan=True),
+        )
+        EveHandler._check_workspace_origin(request)
+
+        request.server.allow_lan = False
+        with self.assertRaises(ApiError):
+            EveHandler._check_workspace_origin(request)
+
+        request.server.allow_lan = True
+        request.headers["Origin"] = "http://attacker.example"
+        with self.assertRaises(ApiError):
+            EveHandler._check_workspace_origin(request)
 
 
 if __name__ == "__main__":

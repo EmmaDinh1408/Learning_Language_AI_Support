@@ -10,7 +10,6 @@ from threading import Lock
 from uuid import UUID, uuid4
 
 from model import companion
-from .scenario_account import ScenarioServiceError
 
 
 class ChatError(Exception):
@@ -99,6 +98,7 @@ def initialize(database):
 
 class DeviceChat:
     def __init__(self, database, account, authorize):
+        self.sync_active = lambda: True
         self.database = database
         self.account = account
         self.authorize = authorize
@@ -156,7 +156,7 @@ class DeviceChat:
                 memories = [row["fact"] for row in connection.execute("""
                     SELECT fact FROM companion_memories WHERE deleted = 0 ORDER BY changed_at DESC LIMIT 12
                 """)] if settings and settings["save_history"] else []
-            answer = companion.reply(text, locale, history, memories, bool(settings and settings["online_ai"]), self.online_gateway)
+            answer = companion.reply(text, locale, history, memories)
             saved = False
             with self.database.connect() as connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -200,9 +200,10 @@ class DeviceChat:
         return {
             "turns": turns, "before": f"{turns[-1]['created_at']}|{turns[-1]['id']}" if more else None,
             "memories": memories, "saveHistory": bool(prefs and prefs["save_history"]),
-            "cloudSync": bool(prefs and prefs["cloud_sync"]), "onlineAi": bool(prefs and prefs["online_ai"]),
+            "cloudSync": bool(prefs and prefs["cloud_sync"]),
+            "onlineAi": False,
             "canSync": bool(self.account.session and self.account.session.owner_id),
-            "canOnline": self.can_use_online(),
+            "canOnline": False,
             "pendingSync": bool(connection.execute("""
                 SELECT 1 FROM companion_turns WHERE dirty = 1
                 UNION ALL SELECT 1 FROM companion_memories WHERE dirty = 1 LIMIT 1
@@ -214,7 +215,7 @@ class DeviceChat:
         check(all(type(value) is bool for value in (save, sync, online)), "Lựa chọn không hợp lệ.")
         session = self.account.session
         check(not sync or session and session.owner_id, "Hãy liên kết tài khoản phụ huynh.", 409)
-        check(not online or self.can_use_online(), "AI trực tuyến chưa được cấu hình.", 409)
+        check(not online, "AI trực tuyến cho trẻ đang tắt.", 409)
         prefs = self._settings(connection)
         owner = prefs["linked_owner"] if prefs else None
         check(not sync or owner in (None, session.owner_id), "Hồ sơ đã liên kết với tài khoản khác.", 409)
@@ -225,15 +226,6 @@ class DeviceChat:
                 online_ai=excluded.online_ai, linked_owner=excluded.linked_owner
         """, (save, sync, online, session.owner_id if sync else owner))
         return {"ok": True}
-
-    def can_use_online(self):
-        return bool(companion.online_configured() or self.account.session and self.account.session.owner_id)
-
-    def online_gateway(self, *arguments):
-        try:
-            return self.account.companion_reply(*arguments)
-        except ScenarioServiceError as exc:
-            raise companion.CompanionUnavailable("Online chat is unavailable.") from exc
 
     @staticmethod
     def edit_memory(connection, body):

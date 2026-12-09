@@ -24,6 +24,18 @@
   line-height: 1.5;
 }
 
+.v2-skip {
+  position: fixed;
+  z-index: 10;
+  inset-inline-start: 0.5rem;
+  inset-block-start: 0.5rem;
+  transform: translateY(calc(-100% - 1rem));
+  padding: 0.75rem;
+  background: var(--eve-surface);
+  color: var(--eve-text);
+}
+.v2-skip:focus { transform: none; }
+
 .v2-shell h1,
 .v2-shell h2,
 .v2-shell h3,
@@ -143,7 +155,7 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   padding-top: 1rem;
 }
-.v2-shell .v2-navigation button { min-width: 0; min-height: 58px; border-color: var(--eve-divider); }
+.v2-shell .v2-navigation button { min-width: 0; min-height: 64px; border-color: var(--eve-divider); }
 .v2-shell .v2-navigation button[aria-current="page"] { border-color: #609ac6; }
 .v2-child-content button { min-width: 64px; min-height: 64px; }
 
@@ -217,6 +229,9 @@
 .v2-card .v2-card-image,
 .v2-sample .v2-card-image { width: min(100%, clamp(4.5rem, 14vw, 7rem)); }
 .v2-sample { display: flex; gap: 1rem; align-items: center; padding-block: 0.9rem; }
+.v2-aac-suggestions h2 { margin-top: 0; }
+.v2-shell .v2-suggested-card { background: var(--eve-word-color, var(--eve-selected)); }
+.v2-suggested-card .v2-card-image { width: 2rem; }
 
 .v2-dialog {
   position: fixed;
@@ -299,13 +314,63 @@
 .v2-message { padding: 0.7rem; background: var(--eve-blue); border-radius: 0.5rem; }
 .v2-chat-turns { list-style: none; padding: 0; }
 .v2-chat-turns li { overflow-wrap: anywhere; padding-block: 0.45rem; border-bottom: 1px solid var(--eve-divider); }
+.v2-chat-feed {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  display: grid;
+  gap: 0.75rem;
+  max-height: 24rem;
+  overflow-y: auto;
+}
+.v2-chat-pair { display: grid; gap: 0.5rem; }
+.v2-bubble {
+  max-width: min(36rem, 92%);
+  padding: 0.75rem 1rem;
+  border-radius: 1rem;
+  border: 1px solid var(--eve-divider);
+  overflow-wrap: anywhere;
+}
+.v2-bubble p { margin: 0.25rem 0 0.5rem; }
+.v2-bubble-child {
+  justify-self: end;
+  background: var(--eve-selected);
+  border-color: var(--eve-border);
+}
+.v2-bubble-eve {
+  justify-self: start;
+  background: var(--eve-surface);
+}
+.v2-bubble-role {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--eve-muted);
+}
+.v2-shell .v2-bubble-action {
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.88rem;
+}
+.v2-shell .v2-child-content .v2-bubble-action { min-width: 64px; min-height: 64px; }
+.v2-chat-composer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.v2-chat-composer input { flex: 1 1 14rem; }
 
 @media (max-width: 36em) {
   .v2-header-actions { flex: 1; justify-content: flex-end; gap: 0.4rem; }
   .v2-header-actions .v2-language-picker { order: 1; flex-basis: 100%; justify-content: flex-end; }
   .v2-header-actions .v2-parent-entry span { display: none; }
   .v2-profile-name { max-width: 5rem; font-size: 0.85rem; }
-  .v2-navigation { gap: 0.25rem; }
+  .v2-navigation {
+    gap: 0.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 64px), 1fr));
+  }
   .v2-shell .v2-navigation button {
     flex-direction: column;
     padding: 0.4rem 0.15rem;

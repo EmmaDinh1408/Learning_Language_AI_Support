@@ -1,9 +1,10 @@
-"""Loopback-only API and SQLite storage for the EVE application."""
+"""Local API and SQLite storage for the EVE application."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -23,12 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from model.language_partner import SUPPORTED_LANGUAGES
+from model.language_partner import SUPPORTED_LANGUAGES, reply_to
 from backend.workspace import Workspace, WorkspaceError, same_origin
 from backend.chat_store import ChatError
 from backend.scenario_account import ScenarioAccount, ScenarioServiceError
-from model.local_assistant import AssistantConfigurationError, reply_for_child
-from model.ollama_partner import OllamaModelMissing, OllamaResponseError, OllamaUnavailable
 from model.speech_recognition import (
     MAX_AUDIO_BYTES,
     InvalidSpeechAudio,
@@ -443,6 +442,7 @@ class EveHandler(BaseHTTPRequestHandler):
     def _create_external_session(self, session, user: dict):
         identity = self.server.identity
         previous = identity.replace(session)
+        self.server.workspace.account.replace(session)
         self.database.delete_all_sessions()
         token = self.database.create_session(user["id"])
         if previous:
@@ -506,19 +506,35 @@ class EveHandler(BaseHTTPRequestHandler):
         self._handle(self._delete)
 
     def _check_workspace_origin(self) -> None:
-        if self.client_address[0] not in {"127.0.0.1", "::1"} or not same_origin(self.headers):
-            raise ApiError(HTTPStatus.FORBIDDEN, "EVE chỉ nhận truy cập từ ứng dụng trên thiết bị này.")
+        try:
+            client_ip = ipaddress.ip_address(self.client_address[0])
+        except ValueError:
+            client_ip = None
+        local_client = client_ip is not None and (
+            client_ip.is_loopback or (getattr(self.server, "allow_lan", False) and client_ip.is_private)
+        )
+        if not local_client or not same_origin(self.headers):
+            raise ApiError(HTTPStatus.FORBIDDEN, "EVE chỉ nhận truy cập từ thiết bị cục bộ hoặc mạng LAN được bật.")
 
     def _device_speech(self, action):
         self._check_workspace_origin()
-        self._require_user()
+        try:
+            self._resolve_profile(self._require_user())
+        except WorkspaceError as exc:
+            raise ApiError(exc.status, str(exc)) from exc
         return action(require_user=False)
+
+    def _resolve_profile(self, user):
+        profile, workspace = self.server.profiles.resolve(user, self.headers.get("X-Eve-Profile"))
+        if user:
+            self.server.profiles.attach(profile, workspace, user)
+        return profile, workspace
 
     def _chat_audio(self, identifier):
         self._check_workspace_origin()
-        self._require_user()
         try:
-            return HTTPStatus.OK, self.server.workspace.chat.audio(identifier, self.headers.get("X-Eve-Parent"))
+            _, workspace = self._resolve_profile(self._require_user())
+            return HTTPStatus.OK, workspace.chat.audio(identifier, self.headers.get("X-Eve-Parent"))
         except (WorkspaceError, ChatError) as exc:
             raise ApiError(exc.status, str(exc)) from exc
 
@@ -527,15 +543,16 @@ class EveHandler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         path = url.path.removeprefix("/api/v2/")
         if path == "speech/availability" and self.command == "GET":
-            return HTTPStatus.OK, speech_availability(), None
+            return HTTPStatus.OK, self._speech_availability(), None
         max_size = {"parent/card": 280_000, "chat/turn": 390_000}.get(path, MAX_BODY_BYTES)
         body = self._read_json(max_size) if self.command == "POST" else {}
-        user = self.database.get_user_for_token(self._token())
+        user = self._user_for_token(self._token())
         protected = (
-            path in {"setup", "unlock", "mark", "branch", "account/login", "account/logout",
-                     "parent/connect", "parent/disconnect", "parent/erase"}
+            path in {"setup", "unlock", "mark", "branch", "sync", "account/login", "account/logout",
+                     "parent/connect", "parent/disconnect", "parent/erase", "profiles"}
             or path.startswith("parent/")
             or path.startswith("chat/")
+            or path in {"learning", "learning/review", "aac/suggestions"}
             or (path == "event" and body.get("kind") != "aac")
         )
         if protected and user is None:
@@ -543,16 +560,33 @@ class EveHandler(BaseHTTPRequestHandler):
         if user and user["authProvider"] == "supabase" and path in {"setup", "unlock"}:
             raise ApiError(HTTPStatus.FORBIDDEN, "Use the shared parent PIN to enter parent mode.")
         try:
-            dispatch = self.server.workspace.dispatch
+            if user is None:
+                if path == "state":
+                    from .workspace import local_date
+                    with self.database.connect() as connection:
+                        return HTTPStatus.OK, self.server.workspace._snapshot(
+                            connection, None, local_date(parse_qs(url.query).get("day", [None])[0])), None
+                if path == "event" and body.get("kind") == "aac":
+                    return HTTPStatus.OK, {"recorded": False}, None
+            profile, workspace = self._resolve_profile(user)
+            if path == "profiles":
+                if self.command == "GET":
+                    payload = self.server.profiles.list(user, profile, workspace, self.headers.get("X-Eve-Parent"))
+                else:
+                    payload = self.server.profiles.mutate(user, profile, workspace, body, self.headers.get("X-Eve-Parent"))
+                return HTTPStatus.OK, payload, None
+            if path == "parent/proposals" and self.command == "GET":
+                return HTTPStatus.OK, self.server.profiles.approved_proposals(
+                    user, profile, workspace, self.headers.get("X-Eve-Parent")), None
+            dispatch = workspace.dispatch
             if path.startswith("chat/"):
-                dispatch = self.server.workspace.chat.dispatch
+                dispatch = workspace.chat.dispatch
                 path = path.removeprefix("chat/")
             payload = dispatch(self.command, path, parse_qs(url.query), body, self.headers.get("X-Eve-Parent"))
-            if url.path.endswith("/state") and user is None:
-                payload["name"] = None
-                payload["schedule"] = []
-                payload["connected"] = False
-                payload["branchEnabled"] = False
+            if path == "sync" and user and payload.get("status") == "archived":
+                self.server.profiles.forget_local(user, profile)
+            if path == "state" and user:
+                payload["profileId"] = profile
         except (WorkspaceError, ChatError) as exc:
             return exc.status, {"error": str(exc), **exc.details}, None
         except sqlite3.Error:
@@ -734,7 +768,8 @@ class EveHandler(BaseHTTPRequestHandler):
                 raise ApiError(HTTPStatus.FORBIDDEN, message)
             child_name = body.get("childName")
             try:
-                token = self.server.workspace.authorize_parent(pin, child_name)
+                _, workspace = self._resolve_profile(user)
+                token = workspace.authorize_parent(pin, child_name)
             except WorkspaceError as exc:
                 raise ApiError(exc.status, str(exc)) from exc
             return HTTPStatus.OK, {"token": token}, None
@@ -791,6 +826,8 @@ class EveHandler(BaseHTTPRequestHandler):
             session = self.server.identity.session
             if user and user["authProvider"] == "supabase" and session and session.owner_id == user["externalId"]:
                 self.server.identity.detach()
+                if self.server.workspace.account.session and self.server.workspace.account.session.owner_id == user["externalId"]:
+                    self.server.workspace.account.detach()
                 self.server.identity.remote_logout(session)
             return HTTPStatus.OK, {"ok": True}, self._expired_cookie()
 
@@ -837,31 +874,8 @@ class EveHandler(BaseHTTPRequestHandler):
             language = body.get("language")
             if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Choose Vietnamese or English.")
-            try:
-                result, provider, notice = reply_for_child(text, language)
-            except OllamaUnavailable as exc:
-                message = (
-                    "Không thể kết nối Qwen trên máy này."
-                    if language == "vi"
-                    else "Could not connect to local Qwen."
-                )
-                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, message) from exc
-            except OllamaModelMissing as exc:
-                message = (
-                    "Chưa tìm thấy model Qwen trong Ollama."
-                    if language == "vi"
-                    else "The Qwen model was not found in Ollama."
-                )
-                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, message) from exc
-            except OllamaResponseError as exc:
-                message = (
-                    "Qwen chưa tạo được phản hồi hợp lệ. Hãy thử lại."
-                    if language == "vi"
-                    else "Qwen could not create a valid reply. Please try again."
-                )
-                raise ApiError(HTTPStatus.BAD_GATEWAY, message) from exc
-            except AssistantConfigurationError as exc:
-                raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc)) from exc
+            result = reply_to(text, language)
+            provider, notice = "rules", None
             with self.database.connect() as connection:
                 connection.execute(
                     "INSERT INTO events (user_id, kind, created_at) VALUES (?, 'conversation', ?)",
@@ -886,6 +900,18 @@ class EveHandler(BaseHTTPRequestHandler):
             return HTTPStatus.CREATED, {"ok": True}, None
         raise ApiError(HTTPStatus.NOT_FOUND, "Endpoint not found.")
 
+    def _speech_availability(self):
+        return speech_availability()
+
+    def _recognize_audio(self, audio, language):
+        return transcribe_wav(audio, language)
+
+    def _render_speech(self, text, language):
+        if language == "en":
+            model = ROOT / "backend" / "models" / "piper" / "en_US-ljspeech-medium.onnx"
+            return synthesize_with_voice(text, Path(os.getenv("EVE_PIPER_MODEL_EN", str(model))))
+        return synthesize_vietnamese(text)
+
     def _transcribe(self, require_user=True):
         if require_user:
             self._require_user()
@@ -906,7 +932,7 @@ class EveHandler(BaseHTTPRequestHandler):
         if len(audio) != length:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Audio upload was incomplete.")
         try:
-            text = transcribe_wav(audio, language)
+            text = self._recognize_audio(audio, language)
         except InvalidSpeechAudio as exc:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Please record a short microphone message.") from exc
         except (SpeechModelUnavailable, SpeechRuntimeUnavailable) as exc:
@@ -928,11 +954,7 @@ class EveHandler(BaseHTTPRequestHandler):
         if language not in ("vi", "en"):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Choose Vietnamese or English.")
         try:
-            if language == "en":
-                model = ROOT / "backend" / "models" / "piper" / "en_US-ljspeech-medium.onnx"
-                audio = synthesize_with_voice(text, Path(os.getenv("EVE_PIPER_MODEL_EN", str(model))))
-            else:
-                audio = synthesize_vietnamese(text)
+            audio = self._render_speech(text, language)
         except SpeechSynthesisRuntimeUnavailable as exc:
             raise ApiError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
@@ -1050,19 +1072,41 @@ class EveHandler(BaseHTTPRequestHandler):
         return f"{COOKIE_NAME}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0"
 
 class EveServer(ThreadingHTTPServer):
-    def __init__(self, address, handler, database: Database):
+    def __init__(self, address, handler, database: Database, allow_lan: bool = False):
         super().__init__(address, handler)
         handler.database = database
         self.identity = ScenarioAccount()
         self.workspace = Workspace(database)
+        from .profiles import ProfileCatalog
+        self.profiles = ProfileCatalog(database, self.workspace, self.identity)
+        self.allow_lan = allow_lan
+
+
+def _load_dotenv() -> None:
+    root = Path(__file__).resolve().parents[1]
+    for candidate in (root / ".env", root / "backend" / ".env"):
+        if not candidate.is_file():
+            continue
+        for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and value:
+                os.environ.setdefault(key, value)
 
 
 def main() -> None:
+    _load_dotenv()
     database_path = Path(os.environ.get("EVE_DB_PATH", str(DEFAULT_DB)))
     host = os.environ.get("EVE_HOST", "127.0.0.1")
     port = int(os.environ.get("EVE_PORT", "8787"))
-    server = EveServer((host, port), EveHandler, Database(database_path))
-    print(f"EVE local API listening at http://{host}:{port}")
+    allow_lan = os.environ.get("EVE_ALLOW_LAN") == "1"
+    server = EveServer((host, port), EveHandler, Database(database_path), allow_lan=allow_lan)
+    access = " (private LAN enabled)" if allow_lan else ""
+    print(f"EVE API listening at http://{host}:{port}{access}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

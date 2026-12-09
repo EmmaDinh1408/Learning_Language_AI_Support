@@ -3,6 +3,7 @@
 import json
 import os
 from dataclasses import dataclass
+from threading import Lock
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -32,6 +33,7 @@ class ScenarioAccount:
         self.url = os.getenv("EVE_SUPABASE_URL", "").strip().rstrip("/")
         self.key = os.getenv("EVE_SUPABASE_PUBLISHABLE_KEY", "").strip()
         self.session = None
+        self.refresh_lock = Lock()
         self.opener = build_opener(NoRedirect())
 
     @property
@@ -43,21 +45,20 @@ class ScenarioAccount:
     def _post(self, path, body, session=None, timeout=2.5):
         return self._request("POST", path, body, session, timeout)
 
-    def _request(self, method, path, body, session=None, timeout=2.5, limit=65_536, extra_headers=None):
+    def _request(self, method, path, body, session=None, timeout=2.5, limit=65_536, extra_headers=None, raw=False):
         if not self.configured:
             raise ScenarioServiceError(503, "Kết nối tài khoản demo chưa được cấu hình.")
         headers = {"apikey": self.key, "Content-Type": "application/json", **(extra_headers or {})}
         if session:
             headers["Authorization"] = f"Bearer {session.access_token}"
-        request = Request(self.url + path, data=json.dumps(body).encode("utf-8") if body is not None else None,
-                          headers=headers, method=method)
+        payload = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8") if body is not None else None
+        request = Request(self.url + path, data=payload, headers=headers, method=method)
         try:
             with self.opener.open(request, timeout=timeout) as response:
                 data = response.read(limit + 1)
                 if len(data) > limit:
                     raise ValueError("Unexpected response size")
-                result = json.loads(data) if data else {}
-                return result
+                return data if raw else json.loads(data) if data else {}
         except HTTPError as exc:
             code = exc.code
             exc.close()
@@ -110,8 +111,13 @@ class ScenarioAccount:
         return updated
 
     def data(self, method, path, body, session):
-        return self._request(method, "/rest/v1/" + path, body, session, 5, 1_000_000,
+        limit = 12_000_000 if path.startswith(("eve_device_workspace?", "eve_profile_workspace?")) else 1_000_000
+        return self._request(method, "/rest/v1/" + path, body, session, 5, limit,
                              {"Prefer": "resolution=merge-duplicates,return=minimal"} if method == "POST" else None)
+
+    def card_photo(self, method, path, image, session):
+        return self._request(method, "/storage/v1/object/eve-card-photos/" + path, image, session, 8, 200_000,
+                             {"Content-Type": "image/jpeg", "cache-control": "max-age=0"}, raw=True)
 
     def rpc(self, name, body, session):
         return self._request("POST", "/rest/v1/rpc/" + name, body, session, 5, 65_536)
@@ -160,23 +166,3 @@ class ScenarioAccount:
                 self._post("/auth/v1/logout?scope=local", {}, session)
             except ScenarioServiceError:
                 pass
-
-    def branch(self, session, scenario_id, option_id, locale):
-        result = self._post("/functions/v1/scenario-branch", {
-            "scenarioId": scenario_id, "turnId": "start", "optionId": option_id, "locale": locale,
-        }, session)
-        branch_id = result.get("branchId") if isinstance(result, dict) else None
-        return branch_id if isinstance(branch_id, str) else None
-
-    def companion_reply(self, text, locale, history, memories):
-        session = self.session
-        if not session or not session.owner_id:
-            raise ScenarioServiceError(401, "Hãy liên kết tài khoản.")
-        data = {"text": text, "locale": locale, "history": history, "memories": memories}
-        try:
-            result = self._post("/functions/v1/voice-companion", data, session, timeout=12)
-        except ScenarioServiceError as exc:
-            if exc.status != 401:
-                raise
-            result = self._post("/functions/v1/voice-companion", data, self.refresh(session), timeout=12)
-        return result.get("text") if isinstance(result, dict) else None

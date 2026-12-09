@@ -1,14 +1,11 @@
-"""Contextual voice replies from a local model or an opted-in online model."""
+"""Route child conversation to fixed safety responses or the Offline Companion."""
 
 import json
-import os
 import re
 from dataclasses import dataclass
-from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .language_partner import reply_to
-from .ollama_partner import DEFAULT_MODEL
+from .offline_companion import offline_reply
 
 
 class CompanionUnavailable(Exception):
@@ -21,9 +18,13 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 OPENER = build_opener(NoRedirect())
-SAFEGUARD = re.compile(r"(?:tự tử|tự làm đau|muốn chết|đánh con|đánh cháu|bị đánh|bị xâm hại|kill myself|hurt myself|want to die|someone hit me|being abused)", re.IGNORECASE)
+SAFEGUARD = re.compile(
+    r"(?:tự tử|tự làm đau|muốn chết|đánh con|đánh cháu|bị đánh|bị xâm hại|kill myself|hurt myself|want to die|someone hit me|being abused)",
+    re.IGNORECASE,
+)
 PREFERENCE = re.compile(r"^(?:con|em|mình|tớ) thích (.+?)\s*[.!]?$|^I like (.+?)\s*[.!]?$", re.IGNORECASE)
 PRIVATE = re.compile(r"\d|@|https?://|\b(?:địa chỉ|tên thật|số điện thoại|password|address|phone)\b", re.IGNORECASE)
+CAREGIVER = re.compile(r"(?:con cần (?:mẹ|ba|bố)|i need (?:my )?(?:mom|mum|dad))[.!?]*", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,12 @@ def preference_from(text):
 
 
 def _post(url, payload, timeout, headers=None):
-    request = Request(url, json.dumps(payload).encode("utf-8"),
-                      {"Content-Type": "application/json", **(headers or {})}, method="POST")
+    request = Request(
+        url,
+        json.dumps(payload).encode("utf-8"),
+        {"Content-Type": "application/json", **(headers or {})},
+        method="POST",
+    )
     try:
         with OPENER.open(request, timeout=timeout) as response:
             raw = response.read(262_145)
@@ -87,69 +92,20 @@ def _extract(value):
     return plain
 
 
-def _local(messages):
-    endpoint = os.getenv("EVE_LOCAL_CHAT_URL", "http://127.0.0.1:11434/api/chat")
-    parsed = urlparse(endpoint)
-    if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
-            or parsed.username or parsed.password or parsed.query or parsed.fragment):
-        raise CompanionUnavailable("Local chat URL must be loopback")
-    model = os.getenv("EVE_LOCAL_CHAT_MODEL", os.getenv("EVE_OLLAMA_MODEL", DEFAULT_MODEL))
-    try:
-        if parsed.path == "/api/chat":
-            result = _post(endpoint, {"model": model, "messages": messages, "stream": False, "think": False,
-                                      "options": {"temperature": 0.25, "num_ctx": 3072, "num_predict": 128}}, 35)
-            value = result["message"]["content"]
-        elif parsed.path == "/v1/chat/completions":
-            result = _post(endpoint, {"model": model, "messages": messages, "stream": False,
-                                      "temperature": 0.25, "max_tokens": 128,
-                                      "chat_template_kwargs": {"enable_thinking": False}}, 35)
-            value = result["choices"][0]["message"]["content"]
-        else:
-            raise CompanionUnavailable("Unsupported local chat path")
-        return CompanionReply(_extract(value), "local")
-    except (KeyError, IndexError, TypeError) as exc:
-        raise CompanionUnavailable("Invalid local model response") from exc
-
-
-def online_configured():
-    return bool(os.getenv("EVE_GEMINI_API_KEY") and re.fullmatch(r"[a-zA-Z0-9.-]+", os.getenv("EVE_ONLINE_MODEL", "")))
-
-
-def _online(instruction, history, text):
-    model = os.environ["EVE_ONLINE_MODEL"]
-    contents = [{"role": "model" if item["role"] == "assistant" else "user",
-                 "parts": [{"text": item["content"]}]} for item in history]
-    contents.append({"role": "user", "parts": [{"text": text}]})
-    try:
-        response = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", {
-            "systemInstruction": {"parts": [{"text": instruction}]}, "contents": contents,
-            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 160},
-        }, 12, {"x-goog-api-key": os.environ["EVE_GEMINI_API_KEY"]})
-        parts = response["candidates"][0]["content"]["parts"]
-        value = " ".join(part["text"] for part in parts if "text" in part and not part.get("thought"))
-        return CompanionReply(_extract(value), "gemini")
-    except (KeyError, IndexError, TypeError) as exc:
-        raise CompanionUnavailable("Invalid Gemini response") from exc
-
-
-def reply(text, locale, history, memories, allow_online=False, gateway=None):
+def reply(text, locale, history, memories):
     if SAFEGUARD.search(text):
         return CompanionReply(
             "Con hãy nói ngay với một người lớn mà con tin tưởng ở gần nhé." if locale == "vi"
-            else "Please tell a grown-up you trust nearby right now.", "safeguard"
+            else "Please tell a grown-up you trust nearby right now.",
+            "safeguard",
         )
-    instruction = _instruction(locale, memories)
-    if allow_online and online_configured():
-        try:
-            return _online(instruction, history, text)
-        except CompanionUnavailable:
-            pass
-    if allow_online and gateway is not None:
-        try:
-            return CompanionReply(_extract(gateway(text, locale, history, memories)), "gemini")
-        except CompanionUnavailable:
-            pass
-    try:
-        return _local([{"role": "system", "content": instruction}, *history, {"role": "user", "content": text}])
-    except CompanionUnavailable:
-        return CompanionReply(reply_to(text, locale).text, "fallback")
+    if CAREGIVER.fullmatch(text.strip()):
+        return CompanionReply(
+            'Con có thể nói “Con cần giúp” với người lớn ở gần nhé.' if locale == "vi"
+            else 'You can tell a grown-up nearby, “I need help.”',
+            "fallback",
+        )
+    return CompanionReply(
+        offline_reply(text, locale, history, memories, preference_fn=preference_from),
+        "fallback",
+    )

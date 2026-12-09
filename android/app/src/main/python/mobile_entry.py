@@ -1,67 +1,122 @@
-"""Host the same EVE UI and database inside the app's private Android runtime."""
+"""Serve the bundled EVE UI and proxy its API requests to the configured backend."""
 
 import base64
-import io
+import http.client
 import json
 import mimetypes
 import os
 import secrets
+import sqlite3
 import threading
-import wave
+from contextlib import closing
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 _running = None
+_start_lock = threading.Lock()
 
 
-def start(directory, storage, runtime, supabase_url, supabase_key):
+def _normalize_backend_url(value):
+    parsed = urlparse(value.strip().rstrip("/"))
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Enter an HTTP(S) API origin without a path.")
+    try:
+        parsed.port
+    except ValueError as exc:
+        raise ValueError("The API address has an invalid port.") from exc
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def forward_api_request(backend_url, method, path, incoming_headers, body):
+    backend_url = _normalize_backend_url(backend_url)
+    parsed = urlparse(backend_url)
+    connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    connection = connection_type(parsed.hostname, parsed.port, timeout=120)
+    headers = {
+        "Host": parsed.netloc,
+        "Origin": backend_url,
+        "Sec-Fetch-Site": "same-origin",
+    }
+    for name in ("Accept", "Content-Type", "X-Eve-Parent", "X-Eve-Profile", "X-Speech-Language"):
+        value = incoming_headers.get(name)
+        if value:
+            headers[name] = value
+    cookies = SimpleCookie()
+    cookies.load(incoming_headers.get("Cookie", ""))
+    forwarded_cookies = [
+        f"{name}={cookie.value}"
+        for name, cookie in cookies.items()
+        if name != "eve_mobile"
+    ]
+    if forwarded_cookies:
+        headers["Cookie"] = "; ".join(forwarded_cookies)
+    try:
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        response_headers = [
+            (name, value)
+            for name, value in response.getheaders()
+            if name.lower() not in {
+                "date", "server",
+                "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+                "te", "trailers", "transfer-encoding", "upgrade",
+            }
+        ]
+        return response.status, response_headers, response.read()
+    finally:
+        connection.close()
+
+
+def _send_proxy_error(handler, status, message):
+    body = json.dumps({"error": message}, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _database_path(storage):
+    database = storage / "eve.sqlite3"
+    legacy = storage / "runtime-3" / "eve.sqlite3"
+    if database.exists() or not legacy.is_file():
+        return database
+    staged = database.with_suffix(".migrating")
+    with closing(sqlite3.connect(legacy.as_uri() + "?mode=ro", uri=True)) as source, closing(sqlite3.connect(staged)) as target:
+        source.backup(target)
+    staged.replace(database)
+    return database
+
+
+def start(directory, supabase_url, supabase_key, backend_url="", native_speech=None, storage_path=None,
+          zipformer_trial=False):
+    with _start_lock:
+        return _start(directory, supabase_url, supabase_key, backend_url, native_speech, storage_path, zipformer_trial)
+
+
+def _start(directory, supabase_url, supabase_key, backend_url, native_speech, storage_path, zipformer_trial):
     global _running
-    if _running:
+    upstream = _normalize_backend_url(backend_url) if (backend_url or "").strip() else ""
+    root = Path(directory).resolve()
+    storage = Path(storage_path).resolve() if storage_path else root
+    key = (root, storage, upstream, supabase_url, supabase_key, bool(zipformer_trial))
+    if _running and _running[2] == key:
         return _running[1]
-    root = Path(directory)
     os.environ["EVE_CONTENT_PATH"] = str(root / "content.json")
     os.environ["EVE_SUPABASE_URL"] = supabase_url
     os.environ["EVE_SUPABASE_PUBLISHABLE_KEY"] = supabase_key
     from backend import server
-    from model import companion
-    from model.speech_recognition import InvalidSpeechAudio, SpeechRuntimeUnavailable
-    from model.speech_synthesis import SpeechSynthesisRuntimeUnavailable
-
-    def transcribe(audio, language):
-        try:
-            with wave.open(io.BytesIO(audio), "rb") as wav:
-                frames = wav.getnframes()
-                if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 16000 or not 4800 <= frames <= 128000:
-                    raise InvalidSpeechAudio("Invalid voice recording")
-                pcm = wav.readframes(frames)
-                if len(pcm) != frames * 2:
-                    raise InvalidSpeechAudio("Incomplete voice recording")
-        except (wave.Error, EOFError) as exc:
-            raise InvalidSpeechAudio("Invalid voice recording") from exc
-        try:
-            return str(runtime.transcribe(language, base64.b64encode(pcm).decode("ascii")))
-        except Exception as exc:
-            raise SpeechRuntimeUnavailable("Could not start the Android recognizer.") from exc
-
-    def tts(text, language):
-        try:
-            return base64.b64decode(str(runtime.speak(language, text)), validate=True)
-        except Exception as exc:
-            raise SpeechSynthesisRuntimeUnavailable("Install an offline voice for this Android language.") from exc
-
-    def local_model(messages):
-        try:
-            value = str(runtime.complete(json.dumps(messages, ensure_ascii=False)))
-            return companion.CompanionReply(companion._extract(value), "local")
-        except Exception as exc:
-            raise companion.CompanionUnavailable("Could not run the bundled model on this device.") from exc
-
-    server.transcribe_wav = transcribe
-    server.speech_availability = lambda: {"vi": True, "en": True}
-    server.synthesize_vietnamese = lambda text: tts(text, "vi")
-    server.synthesize_with_voice = lambda text, model: tts(text, "en")
-    companion._local = local_model
+    from model.speech_recognition import SpeechRuntimeUnavailable, read_speech_pcm
     secret = secrets.token_urlsafe(32)
     web = (root / "web").resolve()
 
@@ -72,18 +127,16 @@ def start(directory, storage, runtime, supabase_url, supabase_key):
             token = cookie.get("eve_mobile")
             return token and secrets.compare_digest(token.value, secret)
 
-        def _check_workspace_origin(self):
-            if not self.authorized():
-                raise server.ApiError(403, "Truy cập ngoài ứng dụng.")
-            super()._check_workspace_origin()
-
         def do_GET(self):
             if not self.authorized():
                 self.send_error(403)
                 return
             path = unquote(urlparse(self.path).path)
             if path.startswith("/api/"):
-                super().do_GET()
+                if upstream:
+                    self._proxy_api()
+                else:
+                    super().do_GET()
                 return
             target = (web / (path.lstrip("/") or "index.html")).resolve()
             if not target.is_relative_to(web) or not target.is_file():
@@ -104,19 +157,100 @@ def start(directory, storage, runtime, supabase_url, supabase_key):
             if not self.authorized():
                 self.send_error(403)
                 return
-            super().do_POST()
+            if upstream:
+                self._proxy_api()
+            else:
+                super().do_POST()
 
         def do_PATCH(self):
-            self.send_error(405)
+            if not self.authorized():
+                self.send_error(403)
+                return
+            if upstream:
+                self._proxy_api()
+            else:
+                super().do_PATCH()
 
         def do_DELETE(self):
-            self.send_error(405)
+            if not self.authorized():
+                self.send_error(403)
+                return
+            if upstream:
+                self._proxy_api()
+            else:
+                super().do_DELETE()
+
+        def _proxy_api(self):
+            if not urlparse(self.path).path.startswith("/api/"):
+                self.send_error(404)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                _send_proxy_error(self, 400, "Invalid content length.")
+                return
+            if length < 0 or length > server.MAX_AUDIO_BYTES:
+                _send_proxy_error(self, 413, "Request body is too large.")
+                return
+            body = self.rfile.read(length) if length else None
+            if body is not None and len(body) != length:
+                _send_proxy_error(self, 400, "Request body was incomplete.")
+                return
+            try:
+                status, headers, payload = forward_api_request(
+                    upstream, self.command, self.path, self.headers, body
+                )
+            except (OSError, http.client.HTTPException, ValueError):
+                _send_proxy_error(
+                    self, 502,
+                    "Không kết nối được API trên laptop. Hãy kiểm tra IP, Wi-Fi và backend.",
+                )
+                return
+            self.send_response(status)
+            for name, value in headers:
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(payload)
 
         def log_message(self, *_arguments):
             pass
 
-    httpd = server.EveServer(("127.0.0.1", 0), AndroidHandler, server.Database(Path(storage) / "eve.sqlite3"))
+        def _speech_availability(self):
+            if native_speech is None:
+                return super()._speech_availability()
+            return {language: bool(native_speech.canRecognize(language)) for language in ("vi", "en")}
+
+        def _recognize_audio(self, audio, language):
+            if native_speech is None:
+                return super()._recognize_audio(audio, language)
+            pcm = read_speech_pcm(audio)
+            candidate = self.headers.get("X-Eve-Speech-Trial")
+            if candidate and (not zipformer_trial or candidate != "zipformer" or language != "vi"):
+                raise server.ApiError(400, "Thử nghiệm nhận dạng này không khả dụng.")
+            encoded = base64.b64encode(pcm).decode("ascii")
+            try:
+                if candidate:
+                    return str(native_speech.transcribeZipformer(encoded))
+                return str(native_speech.transcribe(language, encoded))
+            except Exception as exc:
+                raise SpeechRuntimeUnavailable("Could not start the Android recognizer.") from exc
+
+        def _render_speech(self, text, language):
+            if native_speech is None:
+                return super()._render_speech(text, language)
+            try:
+                return base64.b64decode(str(native_speech.speak(language, text)), validate=True)
+            except Exception as exc:
+                raise server.ApiError(503, "Giọng đọc ngoại tuyến trên điện thoại chưa sẵn sàng.") from exc
+
+    if upstream:
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), AndroidHandler)
+    else:
+        httpd = server.EveServer(("127.0.0.1", 0), AndroidHandler, server.Database(_database_path(storage)))
+    if _running:
+        _running[0].shutdown()
+        _running[0].server_close()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     result = f"http://127.0.0.1:{httpd.server_port}/|{secret}"
-    _running = httpd, result
+    _running = httpd, result, key
     return result

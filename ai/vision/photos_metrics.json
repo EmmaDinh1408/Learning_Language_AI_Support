@@ -1,0 +1,100 @@
+{
+  "manifest_sha256": "130bd2f30735ed8924a806743d5fa565d98dc88cde09d33770b4a8b4b63af9cd",
+  "head_sha256": "2d160eeb231012bee67eadc86b0c8d52141bf4d6d47b4cd893d5ef2a6ddff7fc",
+  "threshold": 0.40923956655336335,
+  "baseline": {
+    "correct": 2,
+    "in_scope": 6,
+    "rejected": 3,
+    "outside_scope": 3
+  },
+  "candidate": {
+    "correct": 0,
+    "in_scope": 6,
+    "rejected": 3,
+    "outside_scope": 3
+  },
+  "results": [
+    {
+      "id": "apple-studio",
+      "expected": "apple",
+      "baseline": "apple",
+      "candidate": null,
+      "candidate_probability": 0.17396,
+      "baseline_ms": 5984,
+      "candidate_ms": 6175
+    },
+    {
+      "id": "apple-variety",
+      "expected": "apple",
+      "baseline": null,
+      "candidate": null,
+      "candidate_probability": 0.207,
+      "baseline_ms": 7740,
+      "candidate_ms": 6430
+    },
+    {
+      "id": "banana-isolated",
+      "expected": "banana",
+      "baseline": "banana",
+      "candidate": null,
+      "candidate_probability": 0.22291,
+      "baseline_ms": 6568,
+      "candidate_ms": 7910
+    },
+    {
+      "id": "banana-sliced",
+      "expected": "banana",
+      "baseline": null,
+      "candidate": null,
+      "candidate_probability": 0.10972,
+      "baseline_ms": 9665,
+      "candidate_ms": 6178
+    },
+    {
+      "id": "bread-indoor",
+      "expected": "bread",
+      "baseline": null,
+      "candidate": null,
+      "candidate_probability": 0.12509,
+      "baseline_ms": 8787,
+      "candidate_ms": 6595
+    },
+    {
+      "id": "bread-sourdough",
+      "expected": "bread",
+      "baseline": null,
+      "candidate": null,
+      "candidate_probability": 0.12064,
+      "baseline_ms": 7762,
+      "candidate_ms": 5777
+    },
+    {
+      "id": "hammer",
+      "expected": null,
+      "baseline": null,
+      "candidate": null,
+      "candidate_probability": 0.19099,
+      "baseline_ms": 6654,
+      "candidate_ms": 6579
+    },
+    {
+      "id": "scissors",
+      "expected": null,
+      "baseline": null,
+      "candidate": null,
+      "candidate_probability": 0.32143,
+      "baseline_ms": 5999,
+      "candidate_ms": 5386
+    },
+    {
+      "id": "table-tennis-racket",
+      "expected": null,
+      "baseline": null,
+      "candidate": null,
+      "candidate_probability": 0.14329,
+      "baseline_ms": 6328,
+      "candidate_ms": 5541
+    }
+  ]
+}

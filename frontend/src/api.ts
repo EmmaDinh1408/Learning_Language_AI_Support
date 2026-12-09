@@ -1,3 +1,4 @@
+import { profileRequest } from "./profileContext";
 export type Language = "vi" | "en";
 export type CardKind = "pronoun" | "verb" | "noun" | "feeling";
 
@@ -71,7 +72,9 @@ const connectionError = "Không thể kết nối máy chủ EVE cục bộ. Hã
 
 async function fetchApi(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(path, { ...init, credentials: "same-origin" });
+    const scoped = path.startsWith("/api/v2/") || path === "/api/auth/parent-pin";
+    const options: RequestInit = { ...init, credentials: "same-origin" };
+    return await fetch(path, scoped ? profileRequest(options) : options);
   } catch {
     throw new ApiError(connectionError, 0);
   }

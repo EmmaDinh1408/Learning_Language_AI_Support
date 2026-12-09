@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Apple, CalendarDays, Cookie, Gamepad2, Heart, Laugh, Leaf, Milk, Moon, Sparkles, UserRound, Utensils } from "lucide-react";
 import type { Language } from "./api";
 import content from "./content.json";
-import { type Activity, type Card, type Outcome, device, normalizedSpeech, post } from "./deviceApi";
+import { type Activity, type Card, type Outcome, type Scenario, device, normalizedSpeech } from "./deviceApi";
 import { startMicrophone } from "./deviceAudio";
 
 export const defaultCards: Card[] = content.cards as Card[];
@@ -13,7 +13,7 @@ export function CardImage({ card }: { card?: Card }) {
   const photo = card?.photo ?? (card && builtInIds.has(card.id)
     ? `${import.meta.env.BASE_URL}cards/${card.id}.jpg`
     : undefined);
-  if (photo) return <img className="v2-card-image" src={photo} alt="" loading="lazy" decoding="async" />;
+  if (photo) return <img className="v2-card-image" src={photo} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />;
   const Icon = card ? icons[card.icon as keyof typeof icons] ?? Sparkles : CalendarDays;
   return <Icon aria-hidden="true" />;
 }
@@ -91,7 +91,7 @@ export function Practice({ language, play, stopVoice }: Localized & { play: Play
       }
       if (controller.signal.aborted) return;
       setOutcome(result);
-      void device.event("practice", id, result);
+      void device.event("practice", id, result, [sample.id]);
       turn.current = null;
       setPhase("idle");
     };
@@ -141,69 +141,30 @@ export function Practice({ language, play, stopVoice }: Localized & { play: Play
   );
 }
 
-type Story = typeof content.scenarios[number];
-
-export function Scenarios({ language, enabled, play, stopVoice }: Localized & { enabled: boolean; play: Play; stopVoice: () => void }) {
+export function Scenarios({ language, play, stopVoice, cards, scenarios }: Localized & {
+  play: Play; stopVoice: () => void; cards: Card[]; scenarios: Scenario[];
+}) {
   const vi = language === "vi";
-  const [story, setStory] = useState<Story>();
-  const [reply, setReply] = useState<Story["options"][number]["branches"][number]>();
+  const [storyId, setStoryId] = useState<string>();
+  const [reply, setReply] = useState<Scenario["options"][number]["branches"][number]>();
   const [complete, setComplete] = useState(false);
-  const [waiting, setWaiting] = useState(false);
-  const request = useRef<AbortController | null>(null);
   const run = useRef("");
   const completed = useRef(false);
 
-  useEffect(() => {
-    const onHidden = (event: Event) => {
-      if (document.hidden || event.type === "eve-pause") {
-        request.current?.abort();
-        request.current = null;
-        setWaiting(false);
-      }
-    };
-    document.addEventListener("visibilitychange", onHidden);
-    document.addEventListener("eve-pause", onHidden);
-    return () => {
-      request.current?.abort();
-      document.removeEventListener("visibilitychange", onHidden);
-      document.removeEventListener("eve-pause", onHidden);
-    };
-  }, []);
-
-  const reset = (next?: Story) => {
-    request.current?.abort();
-    request.current = null;
+  const visibleCards = new Map(cards.filter((card) => card[language] && !card.hidden).map((card) => [card.id, card]));
+  const stories = [...content.scenarios, ...scenarios].filter((entry) => entry[language] &&
+    [...entry.end, ...entry.options.map((option) => option.id)].every((id) => visibleCards.has(id)));
+  const story = stories.find(({ id }) => id === storyId);
+  const builtIn = content.scenarios.some(({ id }) => id === storyId);
+  const reset = (next?: Scenario) => {
     stopVoice();
     run.current = next ? crypto.randomUUID() : "";
     completed.current = false;
-    setWaiting(false);
     setReply(undefined);
     setComplete(false);
-    setStory(next);
+    setStoryId(next?.id);
   };
 
-  const choose = async (option: Story["options"][number]) => {
-    if (!story || request.current) return;
-    const fallback = option.branches[0];
-    if (!enabled) { setReply(fallback); return; }
-    const controller = new AbortController();
-    request.current = controller;
-    setWaiting(true);
-    let timeout: number;
-    const deadline = new Promise<null>((resolve) => {
-      timeout = window.setTimeout(() => { controller.abort(); resolve(null); }, 3000);
-    });
-    try {
-      const result = await Promise.race([
-        post<{ branchId: string | null }>("branch", { scenarioId: story.id, turnId: "start", optionId: option.id, locale: language }, { signal: controller.signal }).catch(() => null),
-        deadline,
-      ]);
-      if (request.current === controller) setReply(option.branches.find(({ id }) => id === result?.branchId) ?? fallback);
-    } finally {
-      window.clearTimeout(timeout!);
-      if (request.current === controller) { request.current = null; setWaiting(false); }
-    }
-  };
   const finish = () => {
     if (completed.current) return;
     completed.current = true;
@@ -211,15 +172,16 @@ export function Scenarios({ language, enabled, play, stopVoice }: Localized & { 
     void device.event("scenario", run.current);
   };
   const choiceButton = (id: string, action: () => void) => {
-    const card = defaultCards.find((item) => item.id === id)!;
-    return <button type="button" className={`v2-card word-${card.kind}`} key={id} disabled={waiting} onClick={action}>
+    const card = visibleCards.get(id);
+    if (!card) return null;
+    return <button type="button" className={`v2-card word-${card.kind}`} key={id} onClick={action}>
       <CardImage card={card} /><strong>{card[language]}</strong>
     </button>;
   };
   return (
     <section className="v2-panel">
       <h1>{vi ? "Tập tình huống" : "Practice situations"}</h1>
-      {!story && <div className="v2-actions">{content.scenarios.map((item) =>
+      {!story && <div className="v2-actions">{stories.map((item) =>
         <button className="v2-primary" type="button" key={item.id} onClick={() => reset(item)}>{item[language]}</button>)}</div>}
       {story && <>
         <h2>{story[language]}</h2>
@@ -227,13 +189,13 @@ export function Scenarios({ language, enabled, play, stopVoice }: Localized & { 
           {reply && <p role="status">{reply[language]}</p>}
           <p>{reply ? story.followup[language] : story.question[language]}</p>
           <button type="button" onClick={() => play([
-            ...(reply ? [{ text: reply[language], clip: `${story.id}/${reply.id}` }] : []),
-            { text: (reply ? story.followup : story.question)[language], clip: `${story.id}/${reply ? "followup" : "question"}` },
+            ...(reply ? [{ text: reply[language], clip: builtIn ? `${story.id}/${reply.id}` : undefined }] : []),
+            { text: (reply ? story.followup : story.question)[language],
+              clip: builtIn ? `${story.id}/${reply ? "followup" : "question"}` : undefined },
           ])}>{vi ? "Nghe câu hỏi" : "Listen to the question"}</button>
           <div className="v2-choice-grid">{reply
             ? story.end.map((id) => choiceButton(id, finish))
-            : story.options.map((option) => choiceButton(option.id, () => void choose(option)))}</div>
-          {waiting && <p role="status">{vi ? "Đang chuẩn bị lượt tiếp theo…" : "Preparing the next turn…"}</p>}
+            : story.options.map((option) => choiceButton(option.id, () => setReply(option.branches[0])))}</div>
         </>}
         <div className="v2-actions">
           {complete && <button type="button" onClick={() => reset(story)}>{vi ? "Tập lại" : "Try again"}</button>}
@@ -250,6 +212,7 @@ export function Today({ language, items, cards, onMark }: Localized & {
   const vi = language === "vi";
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState("");
+  const [open, setOpen] = useState<{ id: string; at: number }>();
   return <section className="v2-panel">
     <h1>{vi ? "Lịch hôm nay" : "Today's schedule"}</h1>
     <p>{items.filter((item) => item.done).length}/{items.length} {vi ? "việc đã xong" : "activities done"}</p>
@@ -257,11 +220,22 @@ export function Today({ language, items, cards, onMark }: Localized & {
     <ol className="v2-list">{items.map((item) => <li key={item.id}>
       <CardImage card={cards.find(({ id }) => id === item.cardId)} />
       <strong>{item[language] || item.vi}</strong>
+      {Boolean(item.steps?.length) && <button type="button" aria-expanded={open?.id === item.id} onClick={() =>
+        setOpen(open?.id === item.id ? undefined : { id: item.id, at: 0 })}>{vi ? "Xem các bước" : "Show steps"}</button>}
       <button type="button" aria-pressed={Boolean(item.done)} disabled={!!busy} onClick={async () => {
         setBusy(item.id); setError("");
         try { await onMark(item); } catch { setError(vi ? "Chưa lưu được thay đổi." : "The change could not be saved."); }
         finally { setBusy(undefined); }
       }}>{item.done ? vi ? "Đã xong · Hoàn tác" : "Done · Undo" : vi ? "Đánh dấu hoàn thành" : "Mark done"}</button>
+      {open?.id === item.id && item.steps?.[open.at] && <section className="v2-panel" aria-label={vi ? "Bước hiện tại" : "Current step"}>
+        <p role="status">{vi ? "Bước" : "Step"} {open.at + 1}/{item.steps.length} · {item.steps[open.at][language] || item.steps[open.at].vi}</p>
+        <CardImage card={cards.find(({ id }) => id === item.steps?.[open.at]?.cardId)} />
+        <div className="v2-actions">
+          <button type="button" disabled={open.at === 0} onClick={() => setOpen({ id: item.id, at: open.at - 1 })}>{vi ? "Bước trước" : "Previous step"}</button>
+          <button type="button" disabled={open.at + 1 === item.steps.length} onClick={() => setOpen({ id: item.id, at: open.at + 1 })}>{vi ? "Bước tiếp" : "Next step"}</button>
+          <button type="button" onClick={() => setOpen(undefined)}>{vi ? "Dừng xem" : "Stop viewing"}</button>
+        </div>
+      </section>}
     </li>)}</ol>
     {error && <p role="alert">{error}</p>}
   </section>;

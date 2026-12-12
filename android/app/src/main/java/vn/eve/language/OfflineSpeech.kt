@@ -15,6 +15,7 @@ import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
+import java.text.Normalizer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -196,6 +197,10 @@ class OfflineSpeech(private val context: Context, private val models: File) {
                             model = modelFile.absolutePath,
                             tokens = tokensFile.absolutePath,
                             dataDir = dataDir.absolutePath,
+                            // Match the Vietnamese Piper model config; keep Sherpa defaults for EN.
+                            noiseScale = if (language == "vi") 0.5f else 0.667f,
+                            noiseScaleW = if (language == "vi") 0.333f else 0.8f,
+                            lengthScale = 1.0f,
                         ),
                         numThreads = 2,
                     ),
@@ -258,7 +263,7 @@ class OfflineSpeech(private val context: Context, private val models: File) {
     }
 
     fun speak(language: String, text: String): String {
-        val cleaned = text.trim()
+        val cleaned = Normalizer.normalize(text.trim(), Normalizer.Form.NFC)
         require(cleaned.isNotEmpty()) { "Text must not be empty." }
         val cacheKey = if (cleaned.length <= 140) "$language:$cleaned" else null
         if (cacheKey != null) {

@@ -4768,4 +4768,48 @@ Máy ảo đã mở Góc phụ huynh qua PIN, kiểm tra không còn nút CSV, l
 - **Chưa hoàn thành / blockers:** chưa xác minh Site URL, redirect allowlist, email templates, tài khoản và token trên project production; cần thiết bị OPPO/ADB và logcat để tái hiện audio lỗi, xác định root cause, nghe từng thẻ và phát câu; matrix parity và regression-test inventory từng phiên bản chưa đầy đủ; chưa kiểm tra từng AAC asset trong APK và playback thực tế. Auth source changes chưa có trong APK versionCode 22; APK chính thức giữ nguyên, không build hoặc ghi đè.
 - **Bảo toàn repository:** không chạy reset/clean/gc/prune, không stash/pop, không checkout, không xóa artifact/cache/keystore và không sửa `.git`. Tại lần kiểm tra gần nhất, worktree có nhiều modified/untracked từ các phase trước; các thay đổi đó không được quy kết hoặc chỉnh sửa bởi workstream này. Không có thay đổi staged được quan sát. Chỉ `docs/Draft.md` được cập nhật thêm cho checkpoint bàn giao; không commit.
 
+### Checkpoint tiếp quản Codex — 2026-12-12
+
+- `main` và `origin/main` cùng ở `8d92f59` lúc tiếp quản. Index và working tree sạch. Reflog giữ mốc `d9a36c3` (4.0) và các mốc trước. Không có stash hoặc commit ngoài lịch sử được phát hiện. `git fsck` tìm thấy 375 blob và 213 tree ngoài lịch sử, gồm các tree có mã ứng dụng. Chưa có căn cứ gán các tree đó cho EVE 4.2.2 hoặc một Agent cụ thể.
+- Đã giữ bản sao source HEAD và Git metadata ở `%TEMP%/EVE-Codex-recovery-20261212-222359`. Bản sao EVE versionCode 22 dài 290.813.149 byte. SHA-256 bản gốc và bản sao cùng là `FBE69C180E8C12C845647AC6237FE93BA2F17EE42B6E582D6F797381B5303AA8`. Còn khoảng 15,9 GB trước khi sao lưu. Kết nối ADB lúc kiểm tra không có thiết bị.
+- Source tại HEAD có các thay đổi Auth đã bàn giao. Redirect Android được đối chiếu tại `vn.eve.language://auth/callback`. Cấu hình và email production vẫn cần xác minh riêng.
+- Đã xác định đường Piper của AAC khách đòi phiên đăng nhập, trong khi thẻ có clip không gọi endpoint đó. Ca kiểm tra riêng đi qua runtime local của Android. Cần kiểm tra thêm thao tác sớm trong lúc prewarm và playback thực trên APK.
+
+### Checkpoint AAC Android — 2026-12-12
+
+- Baseline `8d92f59` chạy lại đạt 121/121 kiểm thử Python, trong đó nhóm Auth đạt 23/23 khi chạy riêng.
+- Ca hồi quy Android local tái hiện 401 khi khách phát câu cần Piper. `mobile_entry.py` nay cho phép tổng hợp giọng đọc native qua cookie runtime và kiểm tra cùng nguồn. Ca kiểm thử đạt sau sửa, cùng kiểm tra từ chối yêu cầu ngoài nguồn, thiếu cookie và micro chưa đăng nhập.
+- Ca hồi quy frontend tái hiện lượt chạm trong prewarm bị trì hoãn. Manager nay dùng trực tiếp tài nguyên đang tải. Khi prewarm hoàn tất, yêu cầu cũ không chen vào câu mới. Kiểm thử điều phối đạt.
+- `ChildActivities.tsx` chỉ chọn clip mặc định khi nhãn khớp nội dung gốc. `deviceAudio.ts` kiểm tra offset và số mẫu trước khi phát. `OfflineSpeech.kt` giữ khóa TTS từ lúc chọn giọng đến lúc gọi native và đọc lại cache sau khi chờ khóa.
+- Đang chạy kiểm thử đầy đủ sau sửa, rồi đóng gói Hybrid versionCode 23 nếu đạt. Máy ảo có sẵn đã khởi động. Chờ kiểm tra APK và playback thực.
+
+Sau khi sửa, toàn bộ 122 kiểm thử Python, kiểm thử điều phối audio và TypeScript đều đạt. Vite build thành công. Bản Gradle 23 ký bằng chứng thư cũ, cài đè từ 4.2.2 (20) trên máy ảo mà hồ sơ, thẻ, lịch, consent, sự kiện AAC và kiến thức ngoại tuyến mẫu vẫn đọc được. Khi bật chế độ máy bay, WebView báo phát xong cả 8 lượt chạm mẫu, và cả hai lượt phát lẫn phát lại câu có thẻ cần Piper ở mỗi ngôn ngữ. Mỗi ngôn ngữ hiển thị 167 thẻ gồm một thẻ QA. Ca này dùng tài khoản tổng hợp, chưa kiểm tra âm thanh nghe qua loa OPPO. Lần đầu pipeline dừng ở cảnh báo JDK trên stderr trong bước `apksigner`, trước khi ghi APK chính thức. Chạy riêng `apksigner` cho mã thoát 0 và đúng chứng thư. Đã sửa script tách stdout để kiểm tra fingerprint và mã thoát.
+
+### Checkpoint phát hành Mobile Hybrid RC 23
+
+APK chính thức `android/app/build/outputs/mobile-apk/EVE.apk` dài 290.821.650 byte. SHA-256 `C36D295BA2221AAAA6E86B767CC7DA2EBD5F4A03F77CB535C001504B8B813BC6`. Application ID `vn.eve.language`, 5.2.0 (23), minSdk 24, targetSdk 35, arm64-v8a và x86_64. APK 22 đã sao lưu và đối chiếu trực tiếp. Chữ ký SHA-256 `9756ef9e59fb0ff51260e2c82159c8d2aa5ebbb4c7481582beca5028d7375ab1` và v2/v3 đạt. Kiểm tra ZIP, zipalign 16 KB, ELF thư viện native Android và cấu hình Supabase trong DEX/web bundle đạt. WAV và manifest clip song ngữ có trong APK. Kiểm tra độc lập trên APK chính thức xác nhận 126 ELF 16 KB, gồm thư viện trong archive Chaquopy. Quét 859 mục mã và native không thấy mẫu khóa riêng được kiểm tra.
+
+| Nhóm | Trạng thái so với 4.2.2 | Phạm vi kiểm tra RC 23 |
+| --- | --- | --- |
+| AAC và phát câu | PARTIAL | PASS playback WebView ngoại tuyến ở 167/167 thẻ VIE và 167/167 thẻ EN, gồm một thẻ QA. Phát cả câu chứa thẻ cần Piper và phát lại đạt ở cả hai ngôn ngữ. Ca khách đạt hồi quy HTTP. Cần nghe trực tiếp trên OPPO. |
+| Auth | IMPROVED cục bộ | 23/23 ở baseline bàn giao và giữ trong bộ 122 kiểm thử. RC có signup, resend, recovery, đổi mật khẩu và callback. Production email BLOCKED. |
+| SQLite, hồ sơ, lịch, consent | PRESERVED trên dữ liệu thử | Cài đè 4.2.2 (20) sang 5.2.0 (23), đối chiếu dữ liệu tổng hợp đạt. |
+| Cloud Sync, JWT, RLS | PARTIAL | PGlite 16 migration, retry, tách chủ sở hữu, quota và đồng bộ cục bộ đạt. Cloud hai thiết bị, người dùng xác minh và tái cài đặt NOT TESTED. |
+| VoiceBot, Parent AI và an toàn | UNVERIFIED production | 22/22 regression Edge, có tuyến Gemini, giới hạn quota, consent và kiểm duyệt. Chưa có phiên xác thực thực nghiệm để chứng minh Live Gemini hoặc tạo và lưu học liệu đầu cuối. |
+| VIE/EN, luyện nói, phản hồi âm thanh | PARTIAL | Đã có kiểm thử cục bộ và kiểm tra giao diện lịch sử. Cần nghe từ, tên tab và thử micro thực trên OPPO. |
+| Chức năng bỏ theo yêu cầu | INTENTIONALLY REMOVED | CSV, tạo học liệu ngoại tuyến, Lecturer Demo Mode và Specialist Mode. |
+
+Đối chiếu chỉ đọc với production xác nhận **Site URL** trỏ localhost và **Redirect URLs** thiếu `vn.eve.language://auth/callback`. Hạng mục email production **FAIL ở cấu hình redirect**. Trong Dashboard Eve Healthy, thêm callback chính xác tại **Authentication → URL Configuration → Redirect URLs**. **Site URL** là địa chỉ dự phòng. Web production cần URL HTTPS đã xác minh. Luồng chỉ dùng Android có thể dùng callback đã nêu. Kiểm tra liên kết **Confirm signup** và **Reset password** tại **Authentication → Email Templates** dùng `{{ .ConfirmationURL }}`. Thư thật và nội dung template trên Dashboard còn chờ kiểm tra. [Supabase Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [Supabase Email Templates](https://supabase.com/docs/guides/auth/auth-email-templates)
+
+Không áp dụng migration/deployment mới. Ca OPPO cần cài đè, xác minh email mới, đăng nhập, gửi và thực hiện yêu cầu đặt lại mật khẩu, đổi mật khẩu, thử thẻ core và câu VIE/EN ở chế độ máy bay, rồi xác nhận micro, TTS, VoiceBot Online trở lại và Cloud Sync bằng dữ liệu tổng hợp.
+
+### Checkpoint xác minh RC 23 và trạng thái Cloud
+
+- Chạy playback toàn bảng trên AVD ở chế độ máy bay. PASS 167/167 thẻ VIE, 167/167 thẻ EN và phát/phát lại câu hỗn hợp theo thứ tự. Số lượng gồm 166 thẻ có lời đọc và một thẻ QA. Punctuation là ký hiệu cấu trúc câu, không tính là thẻ âm thanh riêng. Kịch bản đo WebView phát tới cuối, chưa thẩm định nội dung phát âm bằng tai trên OPPO.
+- Ca luyện nói ban đầu dừng khi RECORD_AUDIO chưa được cấp. Sau khi cấp riêng trên AVD, cả bốn tổ hợp Từ vựng/Mẫu câu và VIE/EN ghi âm native, dừng và hiện phản hồi khi im lặng. Các nút đo 64 CSS px. Chưa xác minh chất lượng STT bằng người nói. Ca PIN, kế hoạch tuần, lịch nhiều bước, tình huống song ngữ, quay về AAC và vắng CSV đạt.
+- Production có 15 migration đến 20261210060000. Danh sách Edge xác nhận adult-ai-demo v31, content-studio v1 và voice-companion v11 đang ACTIVE. Auth bật xác minh, Site URL là `http://localhost:3000`, redirect allowlist rỗng. Tài khoản thử đã xác minh và đăng nhập mật khẩu thật thành công qua Auth API. Trước khi chạy đồng bộ từ APK, tài khoản chưa có workspace đọc được. Đã thông báo điểm cần sửa ở Dashboard để nghiệm thu link email thật.
+- APK 23 đăng nhập production qua WebView, nhận phiên Supabase và đọc trạng thái hồ sơ thành công. Đồng bộ trả `synced` và truy vấn chỉ đọc xác nhận 1 workspace thuộc tài khoản thử sau khi trước đó có 0. Hồ sơ cục bộ đã khởi tạo, bảng hồ sơ Cloud riêng chưa có bản ghi cho tài khoản này. RLS bật trên cả 4 bảng được kiểm tra. Cần xác minh khôi phục trên thiết bị khác và kiểm tra hai danh tính thật.
+- Ở chế độ máy bay, gửi transcript tổng hợp “Con muốn xem phim” với lượt trước nói về cừu vào runtime đóng gói. Kết quả HTTP 200, phản hồi đúng chủ đề phim, Piper sinh WAV 102.956 byte và WebView phát đến cuối. Ca này không đo độ chính xác nhận dạng lời nói.
+- Commit source và kiểm thử của APK 23 là `7231167`, trên baseline bàn giao `8d92f59`. Chưa nghiệm thu email callback production, Live Gemini, AI tạo học liệu qua PIN với nhà cung cấp thật, PWA Safari và OPPO. Giới hạn chẩn đoán trên thiết bị thật và tài liệu lịch sử khiến matrix parity vẫn chưa đầy đủ.
+
 

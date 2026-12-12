@@ -2,6 +2,15 @@
 
 Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư mục làm việc hiện tại, kể cả thay đổi chưa commit. Tài liệu đối chiếu là `EVE_Bao_cao_BTL_Hoan_chinh.docx`. Mã FR, UC và NFR bên dưới theo bản Word. Chương 7 của báo cáo ghi nhận kết quả prototype trình duyệt và để ngỏ nghiệm thu Android trên APK.
 
+## EVE 5.2.0 · Mobile Hybrid Release Candidate · versionCode 23
+
+Ngày 12/12/2026. APK Android ký bằng chứng thư của EVE tại `android/app/build/outputs/mobile-apk/EVE.apk`. Dung lượng 290.821.650 byte. SHA-256 `C36D295BA2221AAAA6E86B767CC7DA2EBD5F4A03F77CB535C001504B8B813BC6`.
+
+- Đưa luồng xác minh email, gửi lại email, quên, đặt lại và đổi mật khẩu từ checkpoint Auth vào APK. Mở callback `vn.eve.language://auth/callback`.
+- Khôi phục đường phát Piper cho thẻ AAC và câu của khách trên Android. Giữ thứ tự thẻ, ưu tiên phát câu, kiểm tra clip, hủy theo hồ sơ và sửa tranh chấp khóa khi đổi giọng.
+- Python 122/122, Auth 23/23 ở baseline, Edge 22/22, PGlite 16 migration, kiểm thử audio, TypeScript và Vite đạt. AVD giữ dữ liệu mẫu khi cài đè 4.2.2 (20). Playback ngoại tuyến đạt 167/167 thẻ mỗi ngôn ngữ, phát cả câu và phát lại. Micro native đạt bốn ca ghi âm và xử lý im lặng.
+- Supabase Hybrid có trong gói. APK đăng nhập được bằng tài khoản tổng hợp đã xác minh và Cloud Sync báo `synced`. Production có Site URL localhost và allowlist redirect rỗng. Email thật, đồng bộ hai thiết bị, khôi phục sau cài lại, Live Gemini và nghiệm thu OPPO còn chờ. Không có migration hoặc deployment mới.
+
 ## Checkpoint bổ sung EVE 5.2.0 — 2026-12-12
 
 - Source mobile auth hiện chuyển redirect xác minh/resend/recovery sang `vn.eve.language://auth/callback`; backend xác minh callback session, bảo vệ reset bằng recovery session và đồng bộ verifier offline sau đổi/đặt lại mật khẩu. Forgot/reset/change password có chuỗi VIE/EN.

@@ -4,7 +4,7 @@ EVE giúp trẻ bày tỏ nhu cầu qua bảng thẻ AAC, luyện nói theo mẫ
 
 ## Phiên bản
 
-Mã nguồn Android cấu hình **5.2.0 (versionCode 22)**, application ID **vn.eve.language**. Mobile Hybrid Release Candidate đã build và kiểm tra tại `android/app/build/outputs/mobile-apk/EVE.apk` (290,813,149 bytes; SHA-256 `FBE69C180E8C12C845647AC6237FE93BA2F17EE42B6E582D6F797381B5303AA8`). Publishable key của project hiện tại được xác thực qua Supabase Auth settings; APK chứa cấu hình Cloud cho frontend và Android/Python runtime. APK ký cùng fingerprint đầy đủ đã ghi nhận cho APK versionCode 21 (`9756ef9e59fb0ff51260e2c82159c8d2aa5ebbb4c7481582beca5028d7375ab1`). Tuy nhiên, APK versionCode 21 được ghi trước đây tại `dist-apk/EVE.apk` hiện không có trong worktree này; khả năng cập nhật được xác nhận theo signer fingerprint đã lưu, chưa so sánh/cài nâng cấp trực tiếp với file APK cũ.
+**EVE 5.2.0 (versionCode 23)** là Mobile Hybrid Release Candidate cho Android, application ID `vn.eve.language`. APK ở `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.650 byte, SHA-256 `C36D295BA2221AAAA6E86B767CC7DA2EBD5F4A03F77CB535C001504B8B813BC6`. APK tích hợp cấu hình Cloud của dự án Eve Healthy và dùng chứng thư EVE đã xác minh. Bản 22 được sao lưu trước khi xuất bản 23.
 
 ## Sử dụng
 
@@ -25,6 +25,6 @@ Môi trường build Windows dùng Node.js, JDK 17, Gradle 8.14.4, SDK Android 3
 
 ## Trạng thái nghiệm thu
 
-Source hiện có callback xác minh email, yêu cầu đặt lại mật khẩu, đổi mật khẩu Cloud và kiểm tra recovery session. Các thay đổi này đã qua kiểm thử cục bộ nhưng **chưa có trong APK versionCode 22**; production email redirect, tài khoản thật và nghiệm thu trên điện thoại vẫn đang chờ.
+APK 23 có các sửa đổi Auth về xác minh và gửi lại email, quên, đặt lại và đổi mật khẩu. Đã sửa đường phát Piper cho thẻ và câu AAC của khách trên Android. Trên AVD, cài đè từ 4.2.2 giữ dữ liệu tổng hợp. Cả 167 thẻ VIE và 167 thẻ EN phát đến cuối trong chế độ máy bay. Phát cả câu, phát lại và thu âm native trong hai mục luyện nói đều đạt trong phạm vi mô phỏng.
 
-Build preflight kiểm tra project/key qua Auth settings, cấu hình Cloud trong web bundle và DEX, application ID/version/SDK, ABI, signer SHA-256, ZIP alignment 16 KB và toàn bộ native ELF `PT_LOAD` alignment 16 KB. Quét APK không phát hiện Supabase Secret/Service Role, Gemini hoặc Groq key. Đây là **Release Candidate**: chưa kiểm thử trên thiết bị thật, đăng nhập/email confirmation, Cloud Sync/RLS production, Live AI hay phục hồi dữ liệu đầu cuối. Không deploy migration/function hoặc thay đổi Supabase production; migration 16 cần review trạng thái remote và backup trước vì xóa toàn bộ Specialist grants. APK versionCode 21 cũ không có tại đường dẫn đã ghi trong worktree hiện tại, nên chưa chạy cài nâng cấp trực tiếp. [Chi tiết kiến trúc và kiểm thử](docs/Draft.md) · [Lịch sử phiên bản](docs/version.md)
+Kiểm tra APK xác nhận Supabase Hybrid trong web bundle và DEX, metadata, ABI, chữ ký, ZIP alignment, 126 ELF tương thích 16 KB và không phát hiện các mẫu khóa riêng đã quét. Tài khoản tổng hợp đăng nhập production từ APK và API đồng bộ báo thành công. Supabase vẫn có Site URL localhost và thiếu callback Android trong Redirect URLs. Email đầu cuối, khôi phục Cloud sau cài lại, Live Gemini, phát âm và micro trên OPPO còn chờ nghiệm thu. Migration 20261210070000 tiếp tục chờ đánh giá dữ liệu và tương thích. [Chi tiết kiến trúc và kiểm thử](docs/Draft.md) · [Lịch sử phiên bản](docs/version.md)

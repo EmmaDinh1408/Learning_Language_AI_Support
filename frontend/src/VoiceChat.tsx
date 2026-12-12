@@ -15,6 +15,24 @@ import { device, post } from "./deviceApi";
 type VoiceTurn = { id: string; child: string; eve: string; audio: Blob; locale: Language; provider?: string; modelLabel?: string };
 export type VoiceSession = { id: string; turns: VoiceTurn[] };
 
+const CLOUD_FAILURE_NOTES: Record<string, [string, string]> = {
+  disabled: ["Cloud AI chưa được kích hoạt", "Cloud AI is not enabled"],
+  consent_required: ["Cần phụ huynh bật AI trực tuyến", "A parent must enable online AI"],
+  unavailable: ["Cloud AI tạm thời không khả dụng", "Cloud AI is temporarily unavailable"],
+  limit: ["Cloud AI đã hết hạn mức", "Cloud AI quota reached"],
+};
+
+/** Honest source label: never leave a local/offline reply unlabelled and say why Online was skipped. */
+export function voiceStatusLabel(provider: string, modelLabel: string | undefined, cloudStatus: string | undefined, vi: boolean): string {
+  if (provider === "gemini") return vi ? `AI trực tuyến — ${modelLabel ?? "Gemini"}` : `Online AI — ${modelLabel ?? "Gemini"}`;
+  if (provider === "groq" || provider === "openai" || provider === "cloud") {
+    return vi ? `AI trực tuyến — ${modelLabel ?? "Cloud AI"}` : `Online AI — ${modelLabel ?? "Cloud AI"}`;
+  }
+  const base = provider === "product_knowledge" ? (vi ? "Tri thức EVE trên máy" : "Local EVE Knowledge") : (vi ? "AI ngoại tuyến" : "Offline AI");
+  const note = cloudStatus ? CLOUD_FAILURE_NOTES[cloudStatus]?.[vi ? 0 : 1] : undefined;
+  return note ? `${base} · ${note}` : base;
+}
+
 async function base64(audio: Blob): Promise<string> {
   const bytes = new Uint8Array(await audio.arrayBuffer());
   let binary = "";
@@ -122,7 +140,7 @@ export function VoiceChat({ language, session, remember, speak, replay, stopVoic
       }
       const id = crypto.randomUUID();
       const turnSession = session.id;
-      const result = await post<{ text: string; provider: string; saved: boolean; modelLabel?: string; reason?: string }>("chat/turn", {
+      const result = await post<{ text: string; provider: string; saved: boolean; modelLabel?: string; reason?: string; cloudStatus?: string }>("chat/turn", {
         id, sessionId: turnSession, locale: language, text: transcript, audio: await base64(audio),
         history: session.turns.slice(-8).map(({ child, eve }) => ({ child, eve })),
       }, { signal: current.signal });
@@ -137,17 +155,7 @@ export function VoiceChat({ language, session, remember, speak, replay, stopVoic
         modelLabel: result.modelLabel,
       };
       remember({ ...session, turns: [...session.turns, nextTurn] });
-      const statusLabel =
-        result.provider === "gemini"
-          ? (vi ? `AI trực tuyến — ${result.modelLabel ?? "Gemini"}` : `Online AI — ${result.modelLabel ?? "Gemini"}`)
-          : result.provider === "groq" || result.provider === "openai" || result.provider === "cloud"
-            ? (vi ? `AI trực tuyến — ${result.modelLabel ?? "Cloud AI"}` : `Online AI — ${result.modelLabel ?? "Cloud AI"}`)
-            : result.provider === "product_knowledge"
-              ? (vi ? "Tri thức EVE trên máy" : "Local EVE Knowledge")
-              : result.provider === "fallback" || result.provider === "safeguard"
-                ? (vi ? "AI ngoại tuyến" : "Offline AI")
-                : "";
-      setMessage(statusLabel);
+      setMessage(voiceStatusLabel(result.provider, result.modelLabel, result.cloudStatus, vi));
       if (autoReadReplies && lastSpokenTurnIdRef.current !== id) {
         lastSpokenTurnIdRef.current = id;
         speak(result.text);

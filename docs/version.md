@@ -2,6 +2,16 @@
 
 Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư mục làm việc hiện tại, kể cả thay đổi chưa commit. Tài liệu đối chiếu là `EVE_Bao_cao_BTL_Hoan_chinh.docx`. Mã FR, UC và NFR bên dưới theo bản Word. Chương 7 của báo cáo ghi nhận kết quả prototype trình duyệt và để ngỏ nghiệm thu Android trên APK.
 
+## EVE 5.2.0 · Kiểm toán AI sau RC 24 · chưa đóng gói APK
+
+Ngày 13/12/2026, Claude Code tiếp quản từ commit `0bf6d7d`. APK 24 giữ nguyên, chưa có `versionCode` 25.
+
+- Sửa nhãn VoiceBot trẻ em: mọi câu trả lời Offline đều có nhãn "AI ngoại tuyến", kèm lý do khi Online bị bỏ qua. Trước đó nhãn của câu trả lời `local` để trống.
+- Đổi nhãn "GroqCloud" thành "Gemini" ở trạng thái AI trẻ em. Sửa `.env.example` theo bộ secret `EVE_AI_*` thực tế.
+- Ma trận 18 tính năng AI và kết quả anti-mock có trong `docs/Draft.md`. Quét bundle, tài sản APK sinh ra và mã nguồn không thấy dữ liệu AI giả hay khóa nhà cung cấp.
+- Gemini live vẫn BLOCKED: điều khoản Gemini API cấm ứng dụng hướng tới người dưới 18 tuổi, và Free Tier dùng nội dung để cải tiến sản phẩm. Consent ledger còn ghi nhà cung cấp `groq`. Cả hai chờ quyết định của chủ dự án trước khi đổi production.
+- Kiểm thử: Python 123/123, Edge Function 22/22, TypeScript và Vite build đạt.
+
 ## EVE 5.2.0 · Mobile Hybrid Release Candidate · versionCode 24
 
 Build 12/12/2026 lúc 23:48:27.636 (UTC+7). APK `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.643 byte, SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`.

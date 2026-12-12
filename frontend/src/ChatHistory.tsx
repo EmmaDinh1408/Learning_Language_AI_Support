@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { device, type ChatHistory as History, type SavedTurn, type VoicebotConfig, post } from "./deviceApi";
 
 const CLOUD_STATUS_LABELS: Record<string, string> = {
-  ok: "AI trực tuyến — GroqCloud",
+  ok: "AI trực tuyến — Gemini",
   offline: "AI ngoại tuyến",
   disabled: "Cloud AI chưa được kích hoạt",
   consent_required: "Cloud AI chưa đáp ứng điều kiện sử dụng",

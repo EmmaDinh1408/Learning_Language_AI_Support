@@ -4833,4 +4833,77 @@ Không áp dụng migration/deployment mới. Ca OPPO cần cài đè, xác minh
 - `vn.eve.language`, 5.2.0 (24), minSdk 24, targetSdk 35, arm64-v8a và x86_64. Chứng thư SHA-256 `9756ef9e59fb0ff51260e2c82159c8d2aa5ebbb4c7481582beca5028d7375ab1`. Chữ ký v2/v3 của cả ba APK 22, 23, 24 đều hợp lệ và cùng chứng thư. Bộ kiểm tra trước khi xuất khóa đúng SHA-256 của APK đã xác minh.
 - Artifact chính thức `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.643 byte, SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`. Kết quả 167 lượt thẻ mỗi ngôn ngữ trước đó gồm 166 thẻ tích hợp và một thẻ QA trong dữ liệu AVD. RC 24 giữ mã AAC, âm thanh và Auth của bản đã kiểm thử. Nghiệm thu cài đè và phát âm trên OPPO còn chờ.
 
+### Checkpoint tiếp quản Claude Code — Kiểm toán AI, Anti-Mock và Gemini — 13/12/2026
+
+- **Agent:** Claude Code. **Commit bắt đầu:** `0bf6d7d` (HEAD, khớp `origin/main`, working tree sạch, Codex đã commit xong RC 24). Bốn commit `8d92f59`, `7231167`, `639dd01`, `1d9b31e` đều là tổ tiên của HEAD. **Commit hiện tại:** `0bf6d7d` (thay đổi dưới đây chưa commit khi ghi checkpoint này).
+- **APK 24:** `android/app/build/outputs/mobile-apk/EVE.apk` còn nguyên, 290.821.643 byte, SHA-256 `7A5DE085…2835` khớp tài liệu. `vn.eve.language`, 5.2.0 (24). apksigner v2/v3 hợp lệ, một signer SHA-256 `9756ef9e…7375ab1`. `zipalign -c -P 16` đạt. Chưa build bản mới. APK 24 tồn tại **không** chứng minh Gemini, AI phụ huynh hay nghiệm thu máy thật.
+- **Thiết bị:** chỉ có AVD `emulator-5554`. Không có OPPO. Mọi mục Physical Device = NOT TESTED.
+
+#### Bằng chứng chính sách Gemini (đọc trực tiếp tài liệu Google ngày 13/12/2026)
+
+1. Model ID `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` và `gemini-4-hydrogen` có trong trang Models chính thức. Free Tier của `gemini-3.5-flash-lite` là Free of charge nhưng **"Used to improve our products: Yes"**. Paid Tier là No.
+2. Gemini API Additional Terms (hiệu lực 23/03/2026), mục Age Requirements: người dùng phải từ 18 tuổi trở lên và **bạn sẽ không dùng dịch vụ trong ứng dụng "directed towards or is likely to be accessed by individuals under the age of 18"**.
+3. Mục Unpaid Services: nội dung gửi lên có thể được con người đọc và dùng để cải tiến sản phẩm, và có cảnh báo không gửi thông tin cá nhân hoặc nhạy cảm. EEA, Thụy Sĩ và Anh chỉ được dùng Paid Services.
+4. Hệ quả: đường VoiceBot trẻ em → `voice-companion` → Gemini hướng tới trẻ dưới 18. **Mọi lượt gọi Gemini thật cho VoiceBot trẻ em đều BLOCKED theo chính sách** cho tới khi chủ dự án quyết định. Không có lượt gọi Gemini thật nào được thực hiện trong phiên này (cũng không có khóa, không có tài khoản Cloud đã xác minh). Không đổi nhà cung cấp, không tạo khóa hay dự án mới.
+
+#### Ma trận tích hợp AI (EVE 5.2.0, mã nguồn HEAD `0bf6d7d`)
+
+Mức bằng chứng cao nhất đạt được ghi ở cột Final Status: L1 mã nguồn, L2 kiểm thử tích hợp cục bộ, L3 provider live, L4 Edge production live, L5 ứng dụng đầu cuối, L6 thiết bị vật lý, L7 chạy độc lập khi tắt laptop.
+
+| Feature ID | Feature Name | Platform | UI Entry Point | Source Files | Expected Engine | Actual Engine | API Endpoint | Edge Function | Provider | Model | Authentication | Mock Dependency | Fallback | Runtime Evidence | Production Status | Root Cause | Fix | Final Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AI-01 | VoiceBot trả lời Online | Android, PC | Nói chuyện với EVE | `chat_store.py` `_cloud_voice_reply`, `voice-companion/handler.mjs`, `gemini_adapter.mjs` | GEMINI_LIVE | GEMINI_LIVE khi đủ điều kiện, nếu không LOCAL_AI rule-based | `POST /api/v2/chat/turn` → `/functions/v1/voice-companion` | `voice-companion` v11 | gemini | `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` | Bearer JWT Supabase, consent server-side, quota | Không | Offline rule-based có nhãn | Edge test 22/22 với upstream giả lập (L2). Không có lượt Gemini thật | ACTIVE theo tài liệu cũ, secrets chưa kiểm tra được | Sự cố "luôn Offline": chưa chứng minh bằng bằng chứng live. Nguyên nhân tĩnh đã xác định: (a) `online_ai` mặc định tắt, phải bật trong Góc phụ huynh, (b) lượt Online lỗi rơi về `provider="local"` mà UI trẻ em để nhãn trống, (c) consent ledger chỉ chấp nhận `groq` | Nhãn trung thực có lý do (xem dưới) | **BLOCKED** (chính sách Gemini dưới 18). L2 đạt |
+| AI-02 | VoiceBot Offline | Android, PC | Nói chuyện với EVE | `model/companion.py`, `offline_companion.py` | LOCAL_AI | RULE_BASED, TEMPLATE_BASED | `chat/turn` | Không | local | Không | PIN không cần | Không | Không | Bộ model 23/23. AVD: ca "Con muốn xem phim" sau lượt cừu HTTP 200 đúng chủ đề ở chế độ máy bay | Có trong APK | Không | Không | **PASS** L5 trên AVD, L6 NOT TESTED |
+| AI-03 | VoiceBot tri thức sản phẩm | Android, PC | Nói chuyện với EVE | `companion.py` | STATIC_DATA | STATIC_DATA | `chat/turn` | Không | product_knowledge | Không | Không | Không | Không | Kiểm thử đơn vị | Có | Không | Không | **PASS** L2 |
+| AI-04 | Child Safety đầu vào, đầu ra | Cả hai | VoiceBot | `model/child_safety.py` | RULE_BASED | RULE_BASED | Cục bộ + kiểm duyệt trong Edge | `voice-companion` | Không | Không | Không | Không | Từ chối an toàn | 23/23 bộ model và Edge | Có | Không | Không | **PASS** L2 |
+| AI-05 | STT Vosk | Android | Luyện nói, VoiceBot | `MainActivity.kt`, `NativeAudioRecorder.kt`, `OfflineSpeech.kt`, `deviceAudio.ts` | LOCAL_STT | LOCAL_STT | `POST /api/v2/speech/transcribe` | Không | Vosk | Không | Token WebView | Không | Báo lỗi trung thực | AVD: ghi native, WAV tổng hợp Piper→Vosk EN 4/4, VIE 1/8 (WER 50%) | Có | Giọng Việt kém trên bộ mẫu | Không đổi | **PASS** L5 AVD cho đường truyền. Chất lượng nhận dạng giọng trẻ NOT TESTED. L6 NOT TESTED |
+| AI-06 | TTS Piper | Android | Đọc thẻ, VoiceBot, tên tab | `OfflineSpeech.kt`, `speech.ts` | LOCAL_TTS | LOCAL_TTS | `speech/*` | Không | Piper | Không | Không | Không | Clip âm thanh sẵn | AVD: phát tới cuối 6/6 nhãn | Có | Không | Không | **PASS** L5 AVD. Nghe trên OPPO NOT TESTED |
+| AI-07 | Gợi ý AAC | Cả hai | Bảng AAC, trình soạn câu | `smart_aac.py`, `intelligent_aac.py`, `aac/suggestions` | RULE_BASED | RULE_BASED, không gọi mạng | `aac/suggestions` | Không | local | Không | Phiên đăng nhập | Không | Không cần Gemini | Benchmark 522 câu tổng hợp, 167 thẻ VIE/EN | Có | Không | Không | **PASS** L2, L5 AVD |
+| AI-08 | Trình soạn câu AAC | Cả hai | AAC Composer | `AacComposer.tsx`, `core_vocabulary.py` | RULE_BASED | RULE_BASED | cục bộ | Không | local | Không | Không | Không | Không | AVD bốn lượt chạm phát clip | Có | Không | Không | **PASS** L5 AVD |
+| AI-09 | Ôn từ vựng, mẫu câu, cá nhân hóa | Cả hai | Học tập, Ôn từ vựng | `adaptive_learning.py`, `knowledge_graph.py`, `lessons.py` | RULE_BASED | RULE_BASED trên dữ liệu SQLite của từng tài khoản | `learning`, `learning/review` | Không | local | Không | Phiên đăng nhập | Không | Không | Backend test | Có | Không | Không | **PASS** L2 |
+| AI-10 | Luyện nói so khớp transcript | Android | Từ vựng, Mẫu câu | `ChildActivities.tsx`, `deviceAudio.ts`, `workspace.py` | LOCAL_STT | Micro → Vosk → so khớp transcript, không điểm giả | `speech/transcribe` | Không | Vosk | Không | Token | Không | Hướng dẫn thử lại khi im lặng | AVD 4/4 tổ hợp VIE/EN đã ghi native và phản hồi im lặng | Có | Không | Không | **PASS** L5 AVD. Giọng người thật NOT TESTED. Không phải đánh giá phát âm sâu |
+| AI-11 | Content Studio: tạo học liệu | Cả hai | Góc phụ huynh → AI tạo học liệu | `content_studio.py`, `ContentStudio.tsx`, `content-studio/handler.mjs` | GEMINI_LIVE | GEMINI_LIVE qua Edge, không còn đường offline | `POST /api/v2/parent/content-studio` → `/functions/v1/content-studio` | `content-studio` v1 | gemini | primary `EVE_AI_ADVANCED_MODEL` ưu tiên | JWT + `/auth/v1/user`, 12 lượt/phút | Không | Lỗi trung thực: edge_not_deployed, auth_expired, 429, 504, 502 | Edge 22/22 và backend test (L2). Không có lượt Gemini thật | ACTIVE theo tài liệu cũ | Chưa chứng minh được | Không đổi | **BLOCKED** (chính sách và không có phiên Cloud đã xác minh). L2 đạt |
+| AI-12 | Content Studio: kiểm định, sửa, lưu, publish, đồng bộ | Cả hai | Góc phụ huynh | `content_studio.py` `_d3_validate_draft`, `workspace.py` | RULE_BASED | RULE_BASED, không phụ thuộc Gemini | `parent/content-studio` | Không | local | Không | PIN + phiên Cloud | Không | Không | `test_eve_42.py` publish qua mock gateway (L2) | Có | Không | Không | **PASS** L2. Hiển thị ở chế độ trẻ qua Cloud: NOT TESTED |
+| AI-13 | Kiểm tra kết nối Cloud AI | Cả hai | Góc phụ huynh → Kiểm tra kết nối | `workspace.py` `_probe_edge_health`, `ai-config.mjs` `summarizeAiHealth` | RULE_BASED | Gọi thật hành động `health`, không gọi LLM | `parent/ai-health` | content-studio, voice-companion | gemini | Không | JWT | Không | Trạng thái lỗi rõ ràng | Test 5 trạng thái (L2) | Chưa gọi production | Không | Không | **PASS** L2. L4 NOT TESTED |
+| AI-14 | Demo AI người lớn / trạng thái hệ thống | Cả hai | Góc phụ huynh → Trạng thái hệ thống | `adult_demo.py`, `adult-ai-demo/handler.mjs`, `SystemStatus.tsx` | GEMINI_LIVE | GEMINI_LIVE khi Online, TEMPLATE_BASED có nhãn `offline` khi không | `parent/ai-demo` | `adult-ai-demo` v31 | gemini | `EVE_AI_MODEL` | PIN + JWT | Không | Mẫu cố định có nhãn | Handler test (L2) | ACTIVE theo tài liệu cũ | Không | Không | **BLOCKED** cho Gemini live. L2 đạt |
+| AI-15 | Lịch tuần, kế hoạch | Cả hai | Góc phụ huynh → Lịch | `workspace.py` `parent/plan` | NOT_APPLICABLE | Thao tác thủ công của phụ huynh, kiểm tra trùng giờ | `parent/plan` | Không | Không | Không | PIN | Không | Không | `test_eve_41.py` | Có | Không | Không | **PASS** L2. Không phải tính năng AI |
+| AI-16 | Thống kê, tiến độ, nhận xét | Cả hai | Góc phụ huynh | `workspace.py`, `adaptive_learning.py` | RULE_BASED | Tính từ dữ liệu thực của tài khoản, không sinh bằng LLM | `state`, `learning` | Không | local | Không | PIN | Không | Không | Test hồi quy dữ liệu thật (`EVE-Dashboard-Accuracy-Test`) | Có | Không | Không | **PASS** L2 |
+| AI-17 | `scenario-branch` Edge | Cloud | Không có | `scenario-branch/handler.ts` | NOT_APPLICABLE | Luôn trả 410 "Cloud scenario generation is disabled" | Không | `scenario-branch` | Không | Không | Không | Không | Không | Test | Không dùng | Không | Không | **PASS** (vô hiệu hóa đúng thiết kế) |
+| AI-18 | Router, consent, quota, circuit breaker | Cloud | Hạ tầng | `ai-config.mjs`, migrations `20261210010000`, `040000`, `050000` | RULE_BASED | SQL RPC + Edge | RPC `eve_ai_reserve`, `eve_ai_record`, `eve_verify_child_consent` | `voice-companion` | gemini | Không | service_role | Không | `PROVIDER_*` rõ ràng | PGlite 16 migration, Edge 22/22 | 15 migration đã áp dụng. Migration 16 chưa | Consent ledger vẫn ghi `approved_provider='groq'` dù nhà cung cấp là Gemini | Chưa đổi (cần migration và phê duyệt production) | **PASS** L2, L4 NOT TESTED |
+
+**Số liệu thật:** 18 hàng độc lập. Kỳ vọng dùng Gemini: 3 (AI-01, AI-11, AI-14). Gemini live đã xác minh: 0. Gemini xác minh đầu cuối trên ứng dụng: 0. Local AI hợp lệ: AI-02, AI-03, AI-05, AI-06, AI-10. Rule-based: AI-04, AI-07, AI-08, AI-09, AI-12, AI-13, AI-16, AI-18. Template/offline fallback có nhãn: AI-14 (khi offline). MockAIData trong production: 0. Tính năng dữ liệu giả: 0. Tính năng chỉ có UI: 0. BLOCKED: 3 (AI-01, AI-11, AI-14 ở phần Gemini live). NOT TESTED: toàn bộ mức L3, L4, L6, L7.
+
+#### Anti-mock (PHASE 2)
+
+- Quét mã nguồn, `frontend/dist`, các tệp `eveAssets` và `evePython` mà Gradle sinh ra cho APK với các mẫu `mockAI`, `MockAIData`, `fakeAI`, `simulatedAI`, `useMock`, `cannedResponse`, `fakeResponse`, `placeholderAI`, `demoMode`, điểm giả, bản ghi giả và `setTimeout` giả lập AI: **0 kết quả**. Các `Math.random` còn lại chỉ để sinh khóa idempotency, id nút và jitter backoff.
+- Quét mẫu khóa (`AIza…`, `sb_secret_…`, JWT, `gsk_…`) trong 12 tệp web và 31 tệp Python của APK: **0 kết quả**. Chỉ đếm số lượng, không in nội dung.
+- `EVE_QWEN_DEMO` (LLM cục bộ cho tài khoản `@example.test`) là đường phát triển, mặc định `0`, không nằm trong đường dùng thực. Nhãn `offline_topic_catalog`, `offline_starter_template`, `unsupported_offline` trong `ContentStudio.tsx` chỉ hiển thị cho học liệu đã lưu từ phiên bản cũ.
+
+#### Lỗi tích hợp đã sửa (chưa đóng gói APK)
+
+1. `VoiceChat.tsx`: khi Online lỗi và backend rơi về `provider="local"`, nhãn trạng thái của trẻ **để trống**. Đây là fallback im lặng. Đã thêm hàm `voiceStatusLabel`. Mọi trả lời Offline đều có nhãn "AI ngoại tuyến" và kèm lý do khi Online bị bỏ qua (`disabled`, `consent_required`, `unavailable`, `limit`) lấy từ `cloudStatus` của backend.
+2. `ChatHistory.tsx`: nhãn trạng thái ghi "AI trực tuyến — GroqCloud" dù nhà cung cấp là Gemini. Đã đổi thành "AI trực tuyến — Gemini".
+3. `.env.example` vẫn hướng dẫn bộ secret `EVE_CHILD_*` của Groq mà `voice-companion` không đọc nữa. Đã thay bằng danh sách tên secret `AI_API_KEY`, `EVE_AI_*`, `EVE_DEMO_AI_ENABLED` (chỉ tên, không có giá trị).
+
+#### Phát hiện chưa sửa (cần quyết định hoặc phê duyệt production)
+
+- **Chính sách Gemini dưới 18 tuổi (BLOCKED).** Xem phần bằng chứng chính sách ở trên.
+- **Consent ledger vẫn là `groq`.** `eve_set_child_consent` chỉ chấp nhận `provider_scope='groq'` và `eve_verify_child_consent` chỉ chấp nhận `approved_provider='groq'`, trong khi dữ liệu thực tế đi tới Gemini. Sự đồng ý của phụ huynh vì thế ghi sai nhà cung cấp. Cần migration mới và phê duyệt production. Chưa triển khai.
+- **Bảng `eve_child_model_limits`** chỉ nhận model Qwen và GPT-OSS. Không ảnh hưởng đường Gemini vì handler dùng `eve_ai_reserve`.
+- **Nguyên nhân "luôn Offline" chưa có bằng chứng live.** Cần phiên Cloud đã xác minh để kiểm tra hành động `health` của `voice-companion` và đọc `cloudStatus` trong một lượt thật. Không thể làm trong phiên này.
+
+#### Kiểm thử đã chạy
+
+- `py -3 -u -m unittest discover`: **PASS 123/123**.
+- `node --test` bốn bộ Edge Function: **PASS 22/22**.
+- `npx tsc --noEmit` và `npm run build` trong `frontend`: **PASS**.
+
+#### Trạng thái cuối checkpoint
+
+- **Work done:** tiếp quản, xác minh HEAD và APK 24, kiểm toán AI 18 hàng, anti-mock, đọc điều khoản Gemini, sửa 3 lỗi tích hợp nhỏ ở frontend và cấu hình mẫu.
+- **Production changes:** không có. Không triển khai Edge, không đổi Secret, không chạy migration.
+- **APK status:** chưa build lại. Frontend runtime đã đổi sau APK 24 nên bản kế tiếp phải có `versionCode` ≥ 25. Chưa build vì quyết định chính sách Gemini có thể thay đổi thêm hành vi runtime.
+- **Blocker:** chính sách Gemini dưới 18 tuổi, không có phiên Cloud đã xác minh, không có thiết bị vật lý, chưa có Supabase CLI hoặc token, SMTP riêng chưa cấu hình, Site URL còn `http://localhost:3000`.
+- **Next action:** chủ dự án quyết định phương án Gemini cho VoiceBot trẻ em. Sau đó build RC 25 (nếu giữ các sửa nhãn), cài thử trên OPPO và chạy kịch bản kiểm tra Online → Offline → Online.
+
 

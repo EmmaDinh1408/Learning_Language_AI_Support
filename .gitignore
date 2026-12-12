@@ -1,15 +1,33 @@
+# Environment files
+.env
+.env.*
+supabase/functions/.env*
+!.env.example
+
+# Python caches and local data
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
 backend/data/
 backend/models/
+
+# Frontend dependencies and build output
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
+
+# Supabase CLI state
 supabase/.temp/
-supabase/functions/.env*
-.env
-backend/.env
-frontend/.env
+
+# Android tooling and APK output
 android/.gradle/
+android/.kotlin/
 android/local.properties
 android/**/build/
-dist-apk/
+pc-apk/
+*.apk
+
+# Local logs
+*.log

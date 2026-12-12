@@ -65,11 +65,17 @@ try {
 } finally { socket.close(); }
 
 async function probe(taps, zipformerTrial, externalRecordings) {
+  const { user } = await (await fetch("/api/auth/session")).json();
+  if (!["eve35-avd@example.test", "eve-upgrade-37@example.test"].includes(user?.email)) {
+    throw new Error("Sign in with the synthetic AVD fixture before testing audio.");
+  }
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   const round = (value) => Math.round(value * 10) / 10;
   const p95 = (values) => values.length ? round([...values].sort((a,b) => a-b)[Math.ceil(values.length * 0.95) - 1]) : null;
   const $ = (selector) => document.querySelector(selector);
+  const boardTab = [...document.querySelectorAll(".v2-navigation button")].find((node) => ["Bảng giao tiếp", "AAC Board"].includes(node.textContent.trim()));
+  if (boardTab) boardTab.click();
   for (let count = 0; count < 50 && !$(".v2-card-grid button"); count++) await sleep(200);
   const card = $(".v2-card-grid button");
   if (!card) throw new Error("AAC board not available.");
@@ -87,7 +93,7 @@ async function probe(taps, zipformerTrial, externalRecordings) {
       tapped = performance.now();
       card.click();
       await frame(); await frame();
-      if (!$(".v2-sentence-words span")) throw new Error("AAC card was not added.");
+      if (!$(".v2-sentence-words .eve-sentence-chip")) throw new Error("AAC card was not added.");
       paints.push(performance.now() - tapped);
       await sleep(index ? 210 : 1250);
     }
@@ -103,10 +109,6 @@ async function probe(taps, zipformerTrial, externalRecordings) {
   document.documentElement.style.fontSize = "";
 
   const json = (path, data) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-  const account = { name: "EVE AVD", email: "eve35-avd@example.test", password: "synthetic-avd-35" };
-  let auth = await json("/api/auth/register", account);
-  if (auth.status === 409) auth = await json("/api/auth/login", account);
-  if (!auth.ok) throw new Error("Synthetic AVD sign in failed: " + auth.status);
   const samples = {
     vi: ["Con muốn uống nước", "Bé đang đọc sách", "Đau", "Không muốn", "Giúp con", "Đi vệ sinh", "Con thích ăn chuối", "Quả táo màu đỏ"],
     en: ["I like trains", "I want some water", "Help me", "I feel sad"],

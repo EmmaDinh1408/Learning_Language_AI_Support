@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.server import ApiError, Database, EveHandler, EveServer
-from backend.scenario_account import Session
+from backend.scenario_account import ScenarioServiceError, Session
 from model.speech_recognition import SpeechRuntimeUnavailable
 from model.speech_synthesis import SpeechSynthesisRuntimeUnavailable
 
@@ -54,12 +54,14 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(request[0], 201)
 
-    def request(self, path, body=None, method=None):
+    def request(self, path, body=None, method=None, headers=None):
         data = json.dumps(body).encode() if body is not None else None
+        request_headers = {"Content-Type": "application/json"} if data is not None else {}
+        request_headers.update(headers or {})
         request = urllib.request.Request(
             self.base_url + path,
             data=data,
-            headers={"Content-Type": "application/json"} if data is not None else {},
+            headers=request_headers,
             method=method,
         )
         try:
@@ -104,6 +106,121 @@ class ApiTests(unittest.TestCase):
             wav.setframerate(16_000)
             wav.writeframes(b"\0\0" * 8_000)
         return buffer.getvalue()
+
+    def _cloud_session(self, email, name="Parent", child="Bo"):
+        external_id = str(uuid.uuid4())
+        return Session("cloud-access-token", external_id, "cloud-refresh-token", {
+            "id": external_id, "email": email,
+            "user_metadata": {"name": name, "child_name": child, "language": "vi"},
+        })
+
+    def _standalone_cloud(self):
+        identity = self.server.identity
+        return (patch.object(self.server, "standalone", True, create=True),
+                patch.object(identity, "url", "https://demo.example.test"),
+                patch.object(identity, "key", "synthetic-publishable-key"),
+                patch.object(identity, "remote_logout"))
+
+    def tearDown(self):
+        self.server.identity.detach()
+        self.server.workspace.account.detach()
+        self.database.delete_all_sessions()
+
+    def test_standalone_register_uses_supabase_and_never_creates_local_only_account(self):
+        credentials = {"email": f"{uuid.uuid4().hex}@example.test", "password": "safe-password-123"}
+        session = self._cloud_session(credentials["email"], "Demo adult", "Demo")
+        identity = self.server.identity
+        patches = self._standalone_cloud()
+        with patches[0], patches[1], patches[2], patches[3], \
+                patch.object(identity, "register", return_value=session) as cloud_register:
+            status, result = self.request("/api/auth/register", {
+                **credentials, "name": "Demo adult", "childName": "Demo",
+            })
+        self.assertEqual(status, 201)
+        cloud_register.assert_called_once()
+        self.assertEqual(result["user"]["authProvider"], "supabase")
+        self.assertEqual(result["user"]["externalId"], session.owner_id)
+        self.assertFalse(self.database.has_local_account(credentials["email"]))
+
+    def test_unconfigured_phone_cannot_report_local_signup_as_success(self):
+        email = f"{uuid.uuid4().hex}@example.test"
+        with patch.object(self.server, "standalone", True, create=True), patch.object(self.server.identity, "key", ""):
+            status, _ = self.request("/api/auth/register", {
+                "email": email, "password": "safe-password-123", "name": "Demo", "childName": "Demo",
+            })
+        self.assertEqual(status, 503)
+        self.assertFalse(self.database.has_local_account(email))
+
+    def test_standalone_register_offline_reports_error_and_creates_no_local_account(self):
+        from backend.scenario_account import ScenarioServiceError
+        credentials = {"email": f"{uuid.uuid4().hex}@example.test", "password": "safe-password-123"}
+        identity = self.server.identity
+        patches = self._standalone_cloud()
+        with patches[0], patches[1], patches[2], patches[3], \
+                patch.object(identity, "register", side_effect=ScenarioServiceError(503, "offline")):
+            status, _ = self.request("/api/auth/register", {
+                **credentials, "name": "Demo adult", "childName": "Demo",
+            })
+        self.assertEqual(status, 503)
+        self.assertFalse(self.database.has_local_account(credentials["email"]))
+        with self.database.connect() as connection:
+            self.assertIsNone(connection.execute(
+                "SELECT 1 FROM users WHERE email = ?", (credentials["email"],)).fetchone())
+
+    def test_standalone_login_migrates_legacy_local_account_and_keeps_its_data(self):
+        email = f"{uuid.uuid4().hex}@example.test"
+        legacy = self.database.create_user("Old parent", email, "local-password-123", "Old child")
+        session = self._cloud_session(email, "Old parent", "Old child")
+        from backend.scenario_account import ScenarioServiceError
+        identity = self.server.identity
+        patches = self._standalone_cloud()
+        with patches[0], patches[1], patches[2], patches[3], \
+                patch.object(identity, "login", side_effect=ScenarioServiceError(400, "invalid")), \
+                patch.object(identity, "register", return_value=session) as cloud_register:
+            status, result = self.request("/api/auth/login", {"email": email, "password": "local-password-123"})
+        self.assertEqual(status, 200)
+        cloud_register.assert_called_once()
+        self.assertTrue(result["migrated"])
+        self.assertEqual(result["user"]["id"], legacy["id"])
+        self.assertEqual(result["user"]["authProvider"], "supabase")
+        self.assertEqual(result["user"]["externalId"], session.owner_id)
+
+    def test_standalone_login_keeps_legacy_account_usable_when_cloud_migration_fails(self):
+        from backend.scenario_account import ScenarioServiceError
+        email = f"{uuid.uuid4().hex}@example.test"
+        legacy = self.database.create_user("Old parent", email, "local-password-123", "Old child")
+        identity = self.server.identity
+        patches = self._standalone_cloud()
+        with patches[0], patches[1], patches[2], patches[3], \
+                patch.object(identity, "login", side_effect=ScenarioServiceError(400, "invalid")), \
+                patch.object(identity, "register", side_effect=ScenarioServiceError(503, "offline")):
+            status, result = self.request("/api/auth/login", {"email": email, "password": "local-password-123"})
+            wrong, _ = self.request("/api/auth/login", {"email": email, "password": "wrong-password-123"})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["user"]["id"], legacy["id"])
+        self.assertTrue(result["cloudPending"])
+        self.assertEqual(wrong, 401)
+
+    def test_standalone_offline_login_uses_verifier_of_a_previously_signed_in_account(self):
+        from backend.scenario_account import ScenarioServiceError
+        email = f"{uuid.uuid4().hex}@example.test"
+        session = self._cloud_session(email)
+        identity = self.server.identity
+        patches = self._standalone_cloud()
+        with patches[0], patches[1], patches[2], patches[3]:
+            with patch.object(identity, "login", return_value=session):
+                self.assertEqual(self.request(
+                    "/api/auth/login", {"email": email, "password": "safe-password-123"})[0], 200)
+            identity.detach()
+            self.database.delete_all_sessions()
+            with patch.object(identity, "login", side_effect=ScenarioServiceError(503, "offline")):
+                ok, result = self.request("/api/auth/login", {"email": email, "password": "safe-password-123"})
+                bad, _ = self.request("/api/auth/login", {"email": email, "password": "another-password-1"})
+                session_status, current = self.request("/api/auth/session")
+        self.assertEqual(ok, 200)
+        self.assertTrue(result["offline"])
+        self.assertEqual(bad, 503)
+        self.assertEqual(current["user"]["email"], email)
 
     def test_bilingual_assistant_and_non_persistent_message_text(self):
         status, reply = self.request(
@@ -276,6 +393,87 @@ class ApiTests(unittest.TestCase):
         })[0], 200)
         self.assertEqual(self.request("/api/auth/verify", {"password": "new-safe-password-456"})[0], 200)
 
+    def test_password_recovery_requires_valid_session_and_hides_account_existence(self):
+        identity = self.server.identity
+        unknown_email = f"{uuid.uuid4().hex}@example.test"
+        with patch.object(identity, "url", "https://project.example"), \
+                patch.object(identity, "key", "publishable-key"), \
+                patch.object(identity, "recover", side_effect=ScenarioServiceError(404, "Not found", "user_not_found")):
+            status, response = self.request("/api/auth/recover", {"email": unknown_email, "language": "en"})
+        self.assertEqual(status, 200)
+        self.assertIn("If this address needs", response["message"])
+        self.assertIn(self.request("/api/auth/recovery/password", {
+            "newPassword": "recovered-password-789",
+        })[0], {401, 403})
+
+        external_id = str(uuid.uuid4())
+        email = f"{uuid.uuid4().hex}@example.test"
+        session = Session("recovery-access", external_id, "recovery-refresh", {
+            "id": external_id,
+            "email": email,
+            "user_metadata": {"name": "Parent", "child_name": "Bo", "language": "vi"},
+        }, recovery=True)
+        with patch.object(identity, "url", "https://project.example"), \
+                patch.object(identity, "key", "publishable-key"), \
+                patch.object(identity, "callback_session", return_value=session), \
+                patch.object(identity, "update_user", return_value={}), \
+                patch.object(identity, "remote_logout"):
+            status, _ = self.request("/api/auth/recovery/session", {
+                "accessToken": "recovery-access", "refreshToken": "recovery-refresh", "type": "recovery",
+            })
+            self.assertEqual(status, 200)
+            status, _ = self.request("/api/auth/recovery/password", {
+                "newPassword": "recovered-password-789",
+            })
+        self.assertEqual(status, 200)
+        self.assertEqual(self.database.authenticate_offline(email, "recovered-password-789")["email"], email)
+        with self.assertRaises(ApiError):
+            self.database.authenticate_offline(email, "old-password")
+
+    def test_cloud_password_change_updates_offline_verifier(self):
+        identity = self.server.identity
+        external_id = str(uuid.uuid4())
+        email = f"{uuid.uuid4().hex}@example.test"
+        session = Session("cloud-access", external_id, "cloud-refresh", {
+            "id": external_id,
+            "email": email,
+            "user_metadata": {"name": "Parent", "child_name": "Bo", "language": "vi"},
+        })
+        with patch.object(identity, "url", "https://project.example"), \
+                patch.object(identity, "key", "publishable-key"), \
+                patch.object(identity, "login", return_value=session), \
+                patch.object(identity, "update_user", return_value={}), \
+                patch.object(identity, "remote_logout"):
+            status, _ = self.request("/api/auth/login", {"email": email, "password": "old-password-123"})
+            self.assertEqual(status, 200)
+            status, _ = self.request("/api/auth/password", {
+                "currentPassword": "old-password-123", "newPassword": "new-password-456",
+            })
+        self.assertEqual(status, 200)
+        self.assertEqual(self.database.authenticate_offline(email, "new-password-456")["email"], email)
+        with self.assertRaises(ApiError):
+            self.database.authenticate_offline(email, "old-password-123")
+
+    def test_email_confirmation_callback_requires_a_validated_cloud_session(self):
+        identity = self.server.identity
+        external_id = str(uuid.uuid4())
+        email = f"{uuid.uuid4().hex}@example.test"
+        session = Session("confirmed-access", external_id, "confirmed-refresh", {
+            "id": external_id,
+            "email": email,
+            "user_metadata": {"name": "Parent", "child_name": "Bo", "language": "en"},
+        })
+        with patch.object(identity, "url", "https://project.example"), \
+                patch.object(identity, "key", "publishable-key"), \
+                patch.object(identity, "callback_session", return_value=session):
+            status, response = self.request("/api/auth/callback/session", {
+                "accessToken": "confirmed-access", "refreshToken": "confirmed-refresh", "type": "signup",
+            })
+        self.assertEqual(status, 200)
+        self.assertEqual(response["user"]["email"], email)
+        self.assertEqual(response["user"]["authProvider"], "supabase")
+        self.assertEqual(response["user"]["language"], "en")
+
     def test_shared_login_uses_supabase_identity_and_blocks_local_pin_bypass(self):
         identity = self.server.identity
         previous_url, previous_key = identity.url, identity.key
@@ -334,7 +532,10 @@ class ApiTests(unittest.TestCase):
                     "pin": "246810", "confirmation": "246810", "childName": "Bo",
                 })
             self.assertEqual(status, 200)
-            self.assertTrue(pin_response["token"])
+            self.assertIsInstance(pin_response["token"], str)
+            self.assertEqual(self.request("/api/v2/parent/system", headers={
+                "X-Eve-Parent": pin_response["token"],
+            })[0], 200)
             identity.detach()
             self.assertEqual(self.request("/api/cards")[0], 401)
         finally:

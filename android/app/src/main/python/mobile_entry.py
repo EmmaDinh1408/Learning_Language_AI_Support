@@ -99,12 +99,12 @@ def _database_path(storage):
 
 
 def start(directory, supabase_url, supabase_key, backend_url="", native_speech=None, storage_path=None,
-          zipformer_trial=False):
+          zipformer_trial=False, account_store=None):
     with _start_lock:
-        return _start(directory, supabase_url, supabase_key, backend_url, native_speech, storage_path, zipformer_trial)
+        return _start(directory, supabase_url, supabase_key, backend_url, native_speech, storage_path, zipformer_trial, account_store)
 
 
-def _start(directory, supabase_url, supabase_key, backend_url, native_speech, storage_path, zipformer_trial):
+def _start(directory, supabase_url, supabase_key, backend_url, native_speech, storage_path, zipformer_trial, account_store):
     global _running
     upstream = _normalize_backend_url(backend_url) if (backend_url or "").strip() else ""
     root = Path(directory).resolve()
@@ -115,6 +115,7 @@ def _start(directory, supabase_url, supabase_key, backend_url, native_speech, st
     os.environ["EVE_CONTENT_PATH"] = str(root / "content.json")
     os.environ["EVE_SUPABASE_URL"] = supabase_url
     os.environ["EVE_SUPABASE_PUBLISHABLE_KEY"] = supabase_key
+    os.environ["EVE_SUPABASE_AUTH_REDIRECT_URL"] = "vn.eve.language://auth/callback"
     from backend import server
     from model.speech_recognition import SpeechRuntimeUnavailable, read_speech_pcm
     secret = secrets.token_urlsafe(32)
@@ -220,6 +221,23 @@ def _start(directory, supabase_url, supabase_key, backend_url, native_speech, st
                 return super()._speech_availability()
             return {language: bool(native_speech.canRecognize(language)) for language in ("vi", "en")}
 
+        def _speech_status(self):
+            if native_speech is None:
+                return super()._speech_status()
+            try:
+                status = json.loads(str(native_speech.getStatusJson()))
+                status["stt"] = self._speech_availability()
+                return status
+            except Exception:
+                return {
+                    "state": "ERROR",
+                    "loadedLanguage": "",
+                    "warmupMs": 0,
+                    "cacheSize": 0,
+                    "error": "status_unavailable",
+                    "stt": self._speech_availability(),
+                }
+
         def _recognize_audio(self, audio, language):
             if native_speech is None:
                 return super()._recognize_audio(audio, language)
@@ -247,6 +265,9 @@ def _start(directory, supabase_url, supabase_key, backend_url, native_speech, st
         httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), AndroidHandler)
     else:
         httpd = server.EveServer(("127.0.0.1", 0), AndroidHandler, server.Database(_database_path(storage)))
+        httpd.standalone = True
+        if account_store is not None and httpd.identity.configured:
+            _configure_identity(httpd, account_store)
     if _running:
         _running[0].shutdown()
         _running[0].server_close()
@@ -254,3 +275,29 @@ def _start(directory, supabase_url, supabase_key, backend_url, native_speech, st
     result = f"http://127.0.0.1:{httpd.server_port}/|{secret}"
     _running = httpd, result, key
     return result
+
+
+def _configure_identity(httpd, store):
+    from backend.profiles import ProfileAccount
+    from backend.scenario_account import Session
+
+    identity = httpd.identity
+    account = ProfileAccount(identity, None)
+    httpd.workspace.account = httpd.workspace.chat.account = account
+    try:
+        saved = json.loads(str(store.read()))
+        if (saved["url"] == identity.url
+                and all(isinstance(saved[k], str) and saved[k] for k in ("access", "refresh", "owner"))):
+            identity.session = account.session = Session(
+                saved["access"], saved["owner"], saved["refresh"], recovery=bool(saved.get("recovery"))
+            )
+    except (KeyError, TypeError, ValueError):
+        pass
+
+    def persist(session):
+        store.write(json.dumps({"url": identity.url, "access": session.access_token,
+                               "owner": session.owner_id, "refresh": session.refresh_token,
+                               "recovery": session.recovery})
+                    if session and session.refresh_token else "")
+
+    identity.persist_session = persist

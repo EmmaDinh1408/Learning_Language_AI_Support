@@ -58,7 +58,7 @@ export type PartnerReply = {
   notice: string | null;
 };
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
@@ -150,14 +150,34 @@ function jsonBody(value: unknown): Pick<RequestInit, "body"> {
 
 export const api = {
   session: () => request<{ user: Account | null }>("/api/auth/session"),
-  login: (email: string, password: string) =>
-    request<{ user: Account }>("/api/auth/login", { method: "POST", ...jsonBody({ email, password }) }),
+  login: (email: string, password: string, language: Language = "vi") =>
+    request<{ user: Account }>("/api/auth/login", { method: "POST", ...jsonBody({ email, password, language }) }),
   updateProfile: (profile: Pick<Account, "name" | "childName" | "language">) =>
     request<{ user: Account }>("/api/profile", { method: "PATCH", ...jsonBody(profile) }),
-  changePassword: (currentPassword: string, newPassword: string) =>
+  changePassword: (currentPassword: string, newPassword: string, language: Language = "vi") =>
     request<{ ok: boolean }>("/api/auth/password", {
       method: "POST",
-      ...jsonBody({ currentPassword, newPassword }),
+      ...jsonBody({ currentPassword, newPassword, language }),
+    }),
+  requestPasswordReset: (email: string, language: Language = "vi") =>
+    request<{ ok: boolean; message: string }>("/api/auth/recover", {
+      method: "POST", ...jsonBody({ email, language }),
+    }),
+  resendConfirmation: (email: string, language: Language = "vi") =>
+    request<{ ok: boolean; message: string }>("/api/auth/resend-confirmation", {
+      method: "POST", ...jsonBody({ email, language }),
+    }),
+  acceptAuthCallback: (accessToken: string, refreshToken: string, type: "signup" | "email", language: Language = "vi") =>
+    request<{ user: Account }>("/api/auth/callback/session", {
+      method: "POST", ...jsonBody({ accessToken, refreshToken, type, language }),
+    }),
+  acceptRecoverySession: (accessToken: string, refreshToken: string, language: Language = "vi") =>
+    request<{ user: Account }>("/api/auth/recovery/session", {
+      method: "POST", ...jsonBody({ accessToken, refreshToken, type: "recovery", language }),
+    }),
+  completePasswordRecovery: (newPassword: string, language: Language = "vi") =>
+    request<{ ok: boolean }>("/api/auth/recovery/password", {
+      method: "POST", ...jsonBody({ newPassword, language }),
     }),
   verifyPassword: (password: string) =>
     request<{ ok: boolean }>("/api/auth/verify", { method: "POST", ...jsonBody({ password }) }),
@@ -168,10 +188,10 @@ export const api = {
       method: "POST",
       ...jsonBody({ pin, confirmation, childName }),
     }),
-  register: (name: string, email: string, password: string, childName: string) =>
+  register: (name: string, email: string, password: string, childName: string, language: Language = "vi") =>
     request<{ user: Account }>("/api/auth/register", {
       method: "POST",
-      ...jsonBody({ name, email, password, childName }),
+      ...jsonBody({ name, email, password, childName, language }),
     }),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST", ...jsonBody({}) }),
   updateLanguage: (language: Language) =>

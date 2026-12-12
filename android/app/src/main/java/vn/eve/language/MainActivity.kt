@@ -1,16 +1,22 @@
 package vn.eve.language
 
 import android.Manifest
-import android.app.AlertDialog
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.Settings
 import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -22,25 +28,128 @@ import android.widget.TextView
 import android.widget.Toast
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import org.json.JSONObject
 import java.io.File
+import java.security.SecureRandom
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
+    companion object {
+        private const val REQ_WEBVIEW_AUDIO = 10
+        private const val REQ_FILE_CHOOSER = 11
+
+        private const val REQ_NATIVE_AUDIO = 13
+        private const val PREF_MIC_ASKED = "eve_mic_asked"
+    }
+
     private var pendingPermission: PermissionRequest? = null
     private var pendingFile: ValueCallback<Array<Uri>>? = null
+    private var pendingCaptureFile: File? = null
+    private var pendingCaptureUri: Uri? = null
+
+    private var pendingNativeMicCallback: Boolean = false
+
     private lateinit var view: WebView
+    @Volatile private var pendingAuthCallback: String? = null
     private var origin: String? = null
-    private var pendingReport: ByteArray? = null
+    @Volatile private var verifiedOriginLoaded: Boolean = false
+
+    private lateinit var nativeRecorder: NativeAudioRecorder
+    @Volatile private var bridgeToken: String = ""
+    @Volatile private var bridgeTokenExpiresAtMs: Long = 0L
+    @Volatile private var trustedMainFrameOrigin: Boolean = false
+    private val bridgeTokenTtlMs: Long = 6L * 60L * 60L * 1000L
+
+    // Lifecycle & Picker state (fixes BUG-001, BUG-002, BUG-004, EVE 4.2.1 mic resume)
+    private var externalPickerActive: Boolean = false
+    private var openedSettingsForMic: Boolean = false
+    private var backgroundedAtMs: Long = 0L
+    private var wasLockedInBackground: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingReport = savedInstanceState?.getByteArray("eveReport")
-        promptApiAddress()
+        nativeRecorder = NativeAudioRecorder(applicationContext)
+        rotateBridgeToken()
+
+        savedInstanceState?.getString("eveCapturePath")?.let { path ->
+            pendingCaptureFile = File(path)
+        }
+        savedInstanceState?.getString("eveCaptureUri")?.let { uri ->
+            pendingCaptureUri = Uri.parse(uri)
+        }
+        pendingAuthCallback = authCallbackUrl(intent)
+        if (pendingAuthCallback != null) setIntent(Intent(this, MainActivity::class.java))
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("eve_lan_tools", false)) {
+            promptApiAddress()
+        } else {
+            startEve("")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val callback = authCallbackUrl(intent) ?: return
+        setIntent(Intent(this, MainActivity::class.java))
+        pendingAuthCallback = callback
+        dispatchPendingAuthCallback()
+    }
+
+    private fun authCallbackUrl(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val address = intent.data ?: return null
+        if (address.scheme != "vn.eve.language" || address.host != "auth" || address.path != "/callback"
+            || address.userInfo != null) return null
+        return address.toString().takeIf { it.length <= 8192 }
+    }
+
+    private fun rotateBridgeToken(): String {
+        val bytes = ByteArray(24)
+        SecureRandom().nextBytes(bytes)
+        val fresh = Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE)
+        bridgeToken = fresh
+        bridgeTokenExpiresAtMs = SystemClock.elapsedRealtime() + bridgeTokenTtlMs
+        return fresh
+    }
+
+    private val renewBridge = Runnable { maintainBridgeToken() }
+
+    private fun maintainBridgeToken() {
+        view.removeCallbacks(renewBridge)
+        if (!verifiedOriginLoaded || !trustedMainFrameOrigin || !isTrustedOrigin(view.url)) return
+        val remaining = bridgeTokenExpiresAtMs - SystemClock.elapsedRealtime()
+        val renewEarlyMs = 60_000L
+        if (remaining > renewEarlyMs) {
+            view.postDelayed(renewBridge, remaining - renewEarlyMs)
+            return
+        }
+        if (nativeRecorder.isRecording()) {
+            view.postDelayed(renewBridge, 1_000L)
+            return
+        }
+        val fresh = rotateBridgeToken()
+        view.evaluateJavascript(
+            "if (location.origin === ${JSONObject.quote(origin)}) {" +
+                "window.__EVE_ANDROID_TOKEN__=${JSONObject.quote(fresh)};" +
+                "window.__EVE_ANDROID_NATIVE_AUDIO__=true;" +
+                "document.dispatchEvent(new CustomEvent('eve-android-ready')); }",
+            null,
+        )
+        view.postDelayed(renewBridge, bridgeTokenTtlMs - renewEarlyMs)
+    }
+
+    private fun revokeBridgeToken() {
+        if (::view.isInitialized) view.removeCallbacks(renewBridge)
+        bridgeToken = ""
+        bridgeTokenExpiresAtMs = 0L
+        verifiedOriginLoaded = false
+        trustedMainFrameOrigin = false
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putByteArray("eveReport", pendingReport)
+
+        pendingCaptureFile?.let { outState.putString("eveCapturePath", it.absolutePath) }
+        pendingCaptureUri?.let { outState.putString("eveCaptureUri", it.toString()) }
     }
 
     private fun promptApiAddress() {
@@ -100,7 +209,8 @@ class MainActivity : Activity() {
             address.query != null ||
             address.fragment != null ||
             address.port == 0 ||
-            address.port > 65535) {
+            address.port > 65535
+        ) {
             return null
         }
         return normalized
@@ -109,7 +219,9 @@ class MainActivity : Activity() {
     private fun startEve(apiUrl: String) {
         val status = TextView(this).apply {
             gravity = Gravity.CENTER
-            text = "Đang chuẩn bị dữ liệu EVE trên thiết bị…"
+            setPadding(48, 48, 48, 48)
+            textSize = 16f
+            text = "Đang chuẩn bị EVE trên điện thoại của bạn…"
         }
         setContentView(status)
         Thread {
@@ -122,26 +234,49 @@ class MainActivity : Activity() {
                     copyAsset("content.json", root)
                     marker.writeText(installed)
                 }
-                val modelDirectory = File(root, "models")
-                if (apiUrl.isEmpty()) {
-                    val speechMarker = File(modelDirectory, ".complete")
-                    if (!speechMarker.isFile || speechMarker.readText() != installed) {
-                        copyAsset("models", root)
-                        speechMarker.writeText(installed)
-                    }
-                }
+                val modelDirectory = if (apiUrl.isEmpty()) prepareSpeechPack(root, installed) else null
                 if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-                val speech = if (apiUrl.isEmpty()) OfflineSpeech(applicationContext, modelDirectory) else null
+                val speech = modelDirectory?.let { OfflineSpeech(applicationContext, it) }
+                // EVE 4.2.2: Prewarm local Piper TTS in background immediately so first tap never stalls
+                speech?.prewarm("vi")
                 val connection = Python.getInstance().getModule("mobile_entry").callAttr(
                     "start", root.absolutePath,
                     BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_KEY, apiUrl, speech, noBackupFilesDir.absolutePath,
-                    BuildConfig.ZIPFORMER_TRIAL,
+                    BuildConfig.ZIPFORMER_TRIAL, if (apiUrl.isEmpty()) OfflineAccountStore(applicationContext) else null,
                 ).toString().split("|", limit = 2)
                 runOnUiThread { if (!isDestroyed) showWeb(connection[0], connection[1]) }
-            } catch (_: Exception) {
-                runOnUiThread { status.text = "EVE chưa khởi động được. Kiểm tra dung lượng trống rồi mở lại." }
+            } catch (error: Exception) {
+                android.util.Log.w("EVE", "Startup failed: ${error.javaClass.simpleName}")
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        status.text = "EVE chưa mở được dữ liệu trên máy. Chạm để thử lại."
+                        status.setOnClickListener { startEve("") }
+                    }
+                }
             }
         }.start()
+    }
+
+    private fun prepareSpeechPack(root: File, installed: String): File {
+        if (BuildConfig.ZIPFORMER_TRIAL) {
+            val marker = File(root, "models/.complete")
+            if (!marker.isFile || marker.readText() != installed) {
+                copyAsset("models", root)
+                marker.writeText(installed)
+            }
+            return marker.parentFile!!
+        }
+        val pack = File(noBackupFilesDir, "speech-v1").apply { mkdirs() }
+        val models = File(pack, "models")
+        val marker = File(models, ".complete")
+        if (!marker.isFile) {
+            val previous = File(noBackupFilesDir, "runtime-9/models")
+            if (!File(previous, ".complete").isFile || !previous.renameTo(models)) {
+                copyAsset("models", pack)
+                marker.writeText("v1")
+            }
+        }
+        return models
     }
 
     private fun copyAsset(path: String, root: File) {
@@ -156,8 +291,51 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun isTrustedOrigin(url: String?): Boolean {
+        val expected = origin ?: return false
+        val parsed = url?.let(Uri::parse) ?: return false
+        return "${parsed.scheme}://${parsed.authority}" == expected
+    }
+
+    private fun dispatchJsEvent(name: String, detail: JSONObject? = null) {
+        runOnUiThread {
+            if (!::view.isInitialized || isDestroyed || !verifiedOriginLoaded) return@runOnUiThread
+            if (!isTrustedOrigin(view.url)) return@runOnUiThread
+            val payload = detail?.toString() ?: "{}"
+            val script = "document.dispatchEvent(new CustomEvent(${JSONObject.quote(name)},{detail:$payload}));"
+            view.evaluateJavascript(script, null)
+        }
+    }
+
+    private fun dispatchPendingAuthCallback() {
+        runOnUiThread {
+            val callback = pendingAuthCallback ?: return@runOnUiThread
+            if (!::view.isInitialized || isDestroyed || !verifiedOriginLoaded || !isTrustedOrigin(view.url)) {
+                return@runOnUiThread
+            }
+            pendingAuthCallback = null
+            val safeUrl = JSONObject.quote(callback)
+            val script = "window.__EVE_PENDING_AUTH_CALLBACK__=$safeUrl;" +
+                "document.dispatchEvent(new CustomEvent('eve-auth-callback',{detail:{url:$safeUrl}}));"
+            view.evaluateJavascript(script, null)
+        }
+    }
+
+    private fun micPermissionStatus(): String {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            return "granted"
+        }
+        val asked = getSharedPreferences("eve_demo", MODE_PRIVATE).getBoolean(PREF_MIC_ASKED, false)
+        return if (asked && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            "permanently_denied"
+        } else {
+            "prompt"
+        }
+    }
+
     private fun showWeb(url: String, token: String) {
         origin = url.trimEnd('/')
+        verifiedOriginLoaded = false
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         view = WebView(this)
         view.settings.apply {
@@ -167,26 +345,50 @@ class MainActivity : Activity() {
             allowFileAccess = false
             allowContentAccess = true
             textZoom = (resources.configuration.fontScale * 100).roundToInt()
-            userAgentString += " EVEAndroid/3.8"
+            userAgentString += " EVEAndroid/${BuildConfig.VERSION_NAME}"
         }
+        view.addJavascriptInterface(EveAndroidBridge(), "EveAndroidBridge")
         view.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(web: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(web, url, favicon)
+                // Cancel any active native capture whenever main-frame navigation begins
+                if (::nativeRecorder.isInitialized && nativeRecorder.isRecording()) {
+                    nativeRecorder.cancel()
+                }
+                revokeBridgeToken()
+            }
+
             override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean {
                 val address = request.url
-                if (address.scheme == "eve-report") {
-                    val current = web.url?.let(Uri::parse)
-                    if (request.isForMainFrame && request.hasGesture() &&
-                        current != null && "${current.scheme}://${current.authority}" == origin) {
-                        exportReport(address.schemeSpecificPart)
-                    }
-                    return true
+
+                val blocked = "${address.scheme}://${address.authority}" != origin
+                if (blocked && ::nativeRecorder.isInitialized && nativeRecorder.isRecording()) {
+                    nativeRecorder.cancel()
                 }
-                return "${address.scheme}://${address.authority}" != origin
+                return blocked
+            }
+
+            override fun onPageFinished(web: WebView, loadedUrl: String?) {
+                super.onPageFinished(web, loadedUrl)
+                if (isTrustedOrigin(loadedUrl) && isTrustedOrigin(web.url)) {
+                    verifiedOriginLoaded = true
+                    trustedMainFrameOrigin = true
+                    bridgeTokenExpiresAtMs = 0L
+                    maintainBridgeToken()
+                    dispatchPendingAuthCallback()
+                } else {
+                    if (::nativeRecorder.isInitialized && nativeRecorder.isRecording()) {
+                        nativeRecorder.cancel()
+                    }
+                    revokeBridgeToken()
+                }
             }
         }
         view.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 if (request.origin.toString().trimEnd('/') != origin ||
-                    request.resources.any { it != PermissionRequest.RESOURCE_AUDIO_CAPTURE }) {
+                    request.resources.any { it != PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+                ) {
                     request.deny()
                     return
                 }
@@ -195,7 +397,8 @@ class MainActivity : Activity() {
                 } else {
                     pendingPermission?.deny()
                     pendingPermission = request
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
+                    getSharedPreferences("eve_demo", MODE_PRIVATE).edit().putBoolean(PREF_MIC_ASKED, true).apply()
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_WEBVIEW_AUDIO)
                 }
             }
 
@@ -203,18 +406,34 @@ class MainActivity : Activity() {
                 if (pendingPermission === request) pendingPermission = null
             }
 
-            override fun onShowFileChooser(web: WebView, response: ValueCallback<Array<Uri>>, parameters: FileChooserParams): Boolean {
+            @Suppress("DEPRECATION")
+            override fun onShowFileChooser(
+                web: WebView,
+                response: ValueCallback<Array<Uri>>,
+                parameters: FileChooserParams,
+            ): Boolean {
+                if (!isTrustedOrigin(web.url)) {
+                    response.onReceiveValue(null)
+                    return false
+                }
                 pendingFile?.onReceiveValue(null)
                 pendingFile = response
+                pendingCaptureFile = null
+                pendingCaptureUri = null
+                externalPickerActive = true
+                dispatchJsEvent("eve-picker-state", JSONObject().put("active", true))
                 return try {
-                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "image/*"
-                    }, 11)
+                    val intent = buildImageChooserIntent(parameters)
+                    startActivityForResult(intent, REQ_FILE_CHOOSER)
                     true
                 } catch (_: Exception) {
+                    externalPickerActive = false
                     pendingFile = null
+                    pendingCaptureFile = null
+                    pendingCaptureUri = null
+                    dispatchJsEvent("eve-picker-state", JSONObject().put("active", false))
                     response.onReceiveValue(null)
+                    Toast.makeText(this@MainActivity, "Không thể mở thư viện ảnh trên thiết bị này.", Toast.LENGTH_SHORT).show()
                     false
                 }
             }
@@ -225,75 +444,301 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun buildImageChooserIntent(parameters: WebChromeClient.FileChooserParams): Intent {
+        if (parameters.isCaptureEnabled) {
+            val (file, uri) = EveCaptureProvider.createCaptureFile(this)
+            val cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (cameraIntent.resolveActivity(packageManager) != null) {
+                pendingCaptureFile = file
+                pendingCaptureUri = uri
+                return cameraIntent
+            }
+            file.delete()
+        }
+        // Prefer Android Photo Picker on API 33+ (no broad storage permission required),
+        // fallback cleanly to Storage Access Framework ACTION_OPEN_DOCUMENT.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val picker = Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+            }
+            if (picker.resolveActivity(packageManager) != null) {
+                return picker
+            }
+        }
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+    }
+
+    inner class EveAndroidBridge {
+        private fun verify(token: String?): Boolean {
+            val expected = bridgeToken
+            if (!verifiedOriginLoaded || !trustedMainFrameOrigin || expected.isEmpty() || token.isNullOrEmpty()) {
+                return false
+            }
+            if (SystemClock.elapsedRealtime() > bridgeTokenExpiresAtMs) {
+                return false
+            }
+            return java.security.MessageDigest.isEqual(
+                token.toByteArray(Charsets.UTF_8),
+                expected.toByteArray(Charsets.UTF_8),
+            )
+        }
+
+        private fun buildMicStatusJson(): JSONObject {
+            val permission = micPermissionStatus()
+            val granted = permission == "granted"
+            val permanentlyDenied = permission == "permanently_denied"
+            val rationale = !granted && shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+            return JSONObject()
+                .put("ok", true)
+                .put("permission", permission)
+                .put("status", permission)
+                .put("granted", granted)
+                .put("permanentlyDenied", permanentlyDenied)
+                .put("shouldShowRationale", rationale)
+                .put("muted", nativeRecorder.isMicMuted())
+                .put("recording", nativeRecorder.isRecording())
+                .put("sdkInt", Build.VERSION.SDK_INT)
+        }
+
+        @JavascriptInterface
+        fun getMicStatus(token: String?): String {
+            if (!verify(token)) return """{"ok":false,"code":"unauthorized","error":"unauthorized"}"""
+            return buildMicStatusJson().toString()
+        }
+
+        @JavascriptInterface
+        fun requestMicPermission(token: String?): Boolean {
+            if (!verify(token)) return false
+            runOnUiThread {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    dispatchJsEvent("eve-native-mic-permission", buildMicStatusJson())
+                    return@runOnUiThread
+                }
+                pendingNativeMicCallback = true
+                externalPickerActive = true
+                getSharedPreferences("eve_demo", MODE_PRIVATE).edit().putBoolean(PREF_MIC_ASKED, true).apply()
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_NATIVE_AUDIO)
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun openAppSettings(token: String?): Boolean {
+            if (!verify(token)) return false
+            runOnUiThread {
+                try {
+                    externalPickerActive = true
+                    openedSettingsForMic = true
+                    val intent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null),
+                    )
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    externalPickerActive = false
+                    openedSettingsForMic = false
+                }
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun startRecording(token: String?): String = startRecording(token, NativeAudioRecorder.MAX_DURATION_MS)
+
+        @JavascriptInterface
+        fun startRecording(token: String?, maxMs: Int): String {
+            if (!verify(token)) return """{"ok":false,"code":"unauthorized","error":"unauthorized","message":"Không hợp lệ."}"""
+            val immediateError = nativeRecorder.start(maxMs) { result ->
+                if (result.wavBase64 != null) {
+                    dispatchJsEvent(
+                        "eve-native-audio-done",
+                        JSONObject()
+                            .put("wavBase64", result.wavBase64)
+                            .put("durationMs", result.durationMs)
+                            .put("peakLevel", result.peakLevel)
+                            .put("autoStopped", result.autoStopped),
+                    )
+                } else {
+                    val code = result.errorCode ?: "record_failed"
+                    dispatchJsEvent(
+                        "eve-native-audio-error",
+                        JSONObject()
+                            .put("code", code)
+                            .put("error", code)
+                            .put("message", result.errorMessage ?: "Chưa thu âm được."),
+                    )
+                }
+            }
+            return if (immediateError != null) {
+                val code = immediateError.errorCode ?: "record_failed"
+                JSONObject()
+                    .put("ok", false)
+                    .put("code", code)
+                    .put("error", code)
+                    .put("message", immediateError.errorMessage ?: "Chưa thu âm được.")
+                    .toString()
+            } else {
+                """{"ok":true}"""
+            }
+        }
+
+        @JavascriptInterface
+        fun stopRecording(token: String?): Boolean {
+            if (!verify(token)) return false
+            nativeRecorder.stop()
+            return true
+        }
+
+        @JavascriptInterface
+        fun cancelRecording(token: String?): Boolean {
+            if (!verify(token)) return false
+            nativeRecorder.cancel()
+            return true
+        }
+    }
+
+    private fun buildLiveMicStatusPayload(): JSONObject {
+        val permission = micPermissionStatus()
+        val granted = permission == "granted"
+        val permanentlyDenied = permission == "permanently_denied"
+        val rationale = !granted && shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+        return JSONObject()
+            .put("ok", true)
+            .put("permission", permission)
+            .put("status", permission)
+            .put("granted", granted)
+            .put("permanentlyDenied", permanentlyDenied)
+            .put("shouldShowRationale", rationale)
+            .put("muted", if (::nativeRecorder.isInitialized) nativeRecorder.isMicMuted() else false)
+            .put("recording", if (::nativeRecorder.isInitialized) nativeRecorder.isRecording() else false)
+            .put("sdkInt", Build.VERSION.SDK_INT)
+    }
+
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code != 10) return
-        val request = pendingPermission ?: return
-        pendingPermission = null
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-        } else request.deny()
+        if (code == REQ_WEBVIEW_AUDIO) {
+            val request = pendingPermission ?: return
+            pendingPermission = null
+            if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else {
+                request.deny()
+            }
+        } else if (code == REQ_NATIVE_AUDIO) {
+            externalPickerActive = false
+            pendingNativeMicCallback = false
+            dispatchJsEvent("eve-native-mic-permission", buildLiveMicStatusPayload())
+            dispatchJsEvent("eve-native-mic-status", buildLiveMicStatusPayload())
+        }
     }
 
     @Deprecated("File input bridge")
     override fun onActivityResult(code: Int, result: Int, intent: Intent?) {
         super.onActivityResult(code, result, intent)
-        if (code == 11) {
-            pendingFile?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, intent))
+        if (code == REQ_FILE_CHOOSER) {
+            externalPickerActive = false
+            val callback = pendingFile
             pendingFile = null
-        }
-        if (code == 12) {
-            val bytes = pendingReport
-            pendingReport = null
-            val destination = intent?.data
-            if (result == RESULT_OK && bytes != null && destination != null) {
-                try {
-                    val stream = contentResolver.openOutputStream(destination) ?: error("Report destination unavailable")
-                    stream.use { it.write(bytes) }
-                    Toast.makeText(this, "Đã lưu báo cáo EVE", Toast.LENGTH_SHORT).show()
-                } catch (_: Exception) {
-                    Toast.makeText(this, "Chưa lưu được báo cáo EVE", Toast.LENGTH_SHORT).show()
+            val capturedFile = pendingCaptureFile
+            val capturedUri = pendingCaptureUri
+            pendingCaptureFile = null
+            pendingCaptureUri = null
+            dispatchJsEvent("eve-picker-state", JSONObject().put("active", false))
+
+            val uris: Array<Uri>? = when {
+                result != RESULT_OK -> {
+                    capturedFile?.delete()
+                    null
                 }
+                capturedUri != null && capturedFile != null && capturedFile.isFile && capturedFile.length() > 0L -> {
+                    arrayOf(capturedUri)
+                }
+                intent?.data != null -> arrayOf(intent.data!!)
+                else -> WebChromeClient.FileChooserParams.parseResult(result, intent)
             }
+            callback?.onReceiveValue(uris)
+
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun exportReport(payload: String?) {
-        if (pendingReport != null || payload == null || payload.length !in 1..90_000) return
-        try {
-            val bytes = Base64.decode(payload, Base64.NO_WRAP)
-            if (bytes.size !in 4..65_536 || !bytes.toString(Charsets.UTF_8).startsWith("\uFEFF\"Hoạt động sử dụng EVE\"")) return
-            pendingReport = bytes
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "text/csv"
-                putExtra(Intent.EXTRA_TITLE, "EVE-bao-cao.csv")
-            }, 12)
-        } catch (_: Exception) {
-            pendingReport = null
-            Toast.makeText(this, "Chưa mở được nơi lưu báo cáo EVE", Toast.LENGTH_SHORT).show()
-        }
+
+
+    private fun isDeviceKeyguardLocked(): Boolean = try {
+        (getSystemService(KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceLocked == true
+    } catch (_: Exception) {
+        false
     }
 
     override fun onPause() {
-        if (::view.isInitialized) view.onPause()
+        // Always stop active microphone capture and playback when leaving foreground,
+        // decoupled completely from parent PIN locking (fixes BUG-001 & BUG-003).
+        if (::nativeRecorder.isInitialized && nativeRecorder.isRecording()) {
+            nativeRecorder.cancel()
+        }
+        dispatchJsEvent("eve-audio-stop", JSONObject().put("reason", "pause"))
+        if (::view.isInitialized) {
+            view.removeCallbacks(renewBridge)
+            view.onPause()
+        }
         super.onPause()
     }
 
     override fun onStop() {
-        if (::view.isInitialized) view.evaluateJavascript("document.dispatchEvent(new Event('eve-pause'))", null)
+        if (!externalPickerActive) {
+            backgroundedAtMs = SystemClock.elapsedRealtime()
+            wasLockedInBackground = isDeviceKeyguardLocked()
+            dispatchJsEvent(
+                "eve-app-background",
+                JSONObject().put("pickerActive", false).put("deviceLocked", wasLockedInBackground),
+            )
+        }
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
-        if (::view.isInitialized) view.onResume()
+        if (::view.isInitialized) {
+            view.onResume()
+            maintainBridgeToken()
+        }
+        val elapsedMs = if (backgroundedAtMs > 0L) {
+            (SystemClock.elapsedRealtime() - backgroundedAtMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val fromMicSettings = openedSettingsForMic
+        if (fromMicSettings) {
+            openedSettingsForMic = false
+            externalPickerActive = false
+        }
+        val fromPicker = externalPickerActive || fromMicSettings
+        val lockedNow = wasLockedInBackground || isDeviceKeyguardLocked()
+        if (!fromPicker) {
+            backgroundedAtMs = 0L
+            wasLockedInBackground = false
+        }
+        dispatchJsEvent("eve-native-mic-status", buildLiveMicStatusPayload())
+        dispatchJsEvent(
+            "eve-app-resume",
+            JSONObject()
+                .put("elapsedMs", elapsedMs)
+                .put("fromPicker", fromPicker)
+                .put("fromMicSettings", fromMicSettings)
+                .put("deviceLocked", lockedNow),
+        )
     }
 
     override fun onDestroy() {
+        if (::nativeRecorder.isInitialized) nativeRecorder.cancel()
         pendingFile?.onReceiveValue(null)
         pendingPermission?.deny()
+        revokeBridgeToken()
         if (::view.isInitialized) view.destroy()
         super.onDestroy()
     }

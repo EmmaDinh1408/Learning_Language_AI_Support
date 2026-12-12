@@ -4,4 +4,7 @@ project_id = "eve-scenarios"
 verify_jwt = true
 
 [functions.voice-companion]
-verify_jwt = true
+verify_jwt = false
+
+[functions.adult-ai-demo]
+verify_jwt = false

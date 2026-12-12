@@ -138,36 +138,159 @@ function Logo() {
 export function AuthScreen({
   onAuth,
   onGuest,
+  language = "vi",
   serverError,
 }: {
   onAuth: (user: Account) => void;
   onGuest?: () => void;
+  language?: Language;
   serverError?: string;
 }) {
+  const localize = (vi: string, en: string) => language === "vi" ? vi : en;
   const [tab, setTab] = useState<"login" | "register">("login");
+  const [authMode, setAuthMode] = useState<"form" | "forgot" | "recovery">("form");
+  const [email, setEmail] = useState("");
+  const [recoveryUser, setRecoveryUser] = useState<Account | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const visibleError = busy ? "" : error || serverError;
+
+  useEffect(() => {
+    let active = true;
+    const processCallback = async (callbackUrl: string) => {
+      const pending = window as Window & { __EVE_PENDING_AUTH_CALLBACK__?: string };
+      if (pending.__EVE_PENDING_AUTH_CALLBACK__ === callbackUrl) delete pending.__EVE_PENDING_AUTH_CALLBACK__;
+      let callback: URL;
+      try {
+        callback = new URL(callbackUrl);
+      } catch {
+        setError(localize("Liên kết xác thực không hợp lệ.", "The authentication link is invalid."));
+        return;
+      }
+      if (callback.protocol !== "vn.eve.language:" || callback.host !== "auth" || callback.pathname !== "/callback") return;
+      const values = new URLSearchParams(callback.hash.replace(/^#/, ""));
+      const query = new URLSearchParams(callback.search);
+      const code = values.get("error_code") || query.get("error_code");
+      if (code) {
+        setAuthMode("form");
+        setTab("login");
+        setError(localize("Liên kết đã hết hạn hoặc đã được sử dụng. Hãy yêu cầu liên kết mới.", "This link has expired or was already used. Request a new link."));
+        return;
+      }
+      const type = values.get("type") || query.get("type");
+      if (type === "signup" || type === "email") {
+        const accessToken = values.get("access_token");
+        const refreshToken = values.get("refresh_token");
+        if (!accessToken || !refreshToken) {
+          setError(localize("Không xác thực được liên kết email. Hãy thử đăng nhập hoặc gửi lại email xác minh.", "Could not validate the email link. Try signing in or resend the confirmation email."));
+          return;
+        }
+        setBusy(true);
+        setError("");
+        try {
+          const result = await api.acceptAuthCallback(accessToken, refreshToken, type, language);
+          if (active) onAuth(result.user);
+        } catch (reason) {
+          if (active) setError(reason instanceof Error ? reason.message : localize("Liên kết email không còn hợp lệ.", "The email link is no longer valid."));
+        } finally {
+          if (active) setBusy(false);
+        }
+        return;
+      }
+      if (type !== "recovery") {
+        setError(localize("Liên kết không đúng loại hoặc không còn hợp lệ.", "This link is invalid or has expired."));
+        return;
+      }
+      const accessToken = values.get("access_token");
+      const refreshToken = values.get("refresh_token");
+      if (!accessToken || !refreshToken) {
+        setError(localize("Liên kết khôi phục không hợp lệ. Hãy gửi yêu cầu mới.", "The recovery link is invalid. Request a new one."));
+        return;
+      }
+      setBusy(true);
+      setError("");
+      try {
+        const result = await api.acceptRecoverySession(accessToken, refreshToken, language);
+        if (active) {
+          setRecoveryUser(result.user);
+          setEmail(result.user.email);
+          setAuthMode("recovery");
+          setNotice("");
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : localize("Liên kết khôi phục không còn hợp lệ.", "The recovery link is no longer valid."));
+      } finally {
+        if (active) setBusy(false);
+      }
+    };
+    const onCallback = (event: Event) => {
+      const url = (event as CustomEvent<{ url?: string }>).detail?.url;
+      if (url) void processCallback(url);
+    };
+    document.addEventListener("eve-auth-callback", onCallback);
+    const pending = window as Window & { __EVE_PENDING_AUTH_CALLBACK__?: string };
+    if (pending.__EVE_PENDING_AUTH_CALLBACK__) void processCallback(pending.__EVE_PENDING_AUTH_CALLBACK__);
+    return () => {
+      active = false;
+      document.removeEventListener("eve-auth-callback", onCallback);
+    };
+  }, [language]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      const result =
-        tab === "login"
-          ? await api.login(String(form.get("email")), String(form.get("password")))
-          : await api.register(
-              String(form.get("name")),
-              String(form.get("email")),
-              String(form.get("password")),
-              String(form.get("childName")),
-            );
+      if (authMode === "forgot") {
+        const result = await api.requestPasswordReset(email.trim(), language);
+        setNotice(result.message);
+        setAuthMode("form");
+        return;
+      }
+      if (authMode === "recovery") {
+        const newPassword = String(form.get("newPassword"));
+        if (newPassword !== form.get("confirmPassword")) {
+          setError(localize("Mật khẩu xác nhận chưa khớp.", "The passwords do not match."));
+          return;
+        }
+        await api.completePasswordRecovery(newPassword, language);
+        setRecoveryUser(null);
+        setAuthMode("form");
+        setTab("login");
+        setNotice(localize("Đã cập nhật mật khẩu. Hãy đăng nhập bằng mật khẩu mới.", "Password updated. Sign in with your new password."));
+        return;
+      }
+      const result = tab === "login"
+        ? await api.login(email.trim(), String(form.get("password")), language)
+        : await api.register(
+            String(form.get("name")), email.trim(), String(form.get("password")),
+            String(form.get("childName")), language,
+          );
       onAuth(result.user);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Không thể kết nối máy chủ cục bộ.");
+      setError(reason instanceof Error ? reason.message : localize("Không thể kết nối máy chủ EVE.", "Could not connect to EVE."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resendConfirmation = async () => {
+    if (!email.trim()) {
+      setError(localize("Nhập email trước khi gửi lại liên kết xác minh.", "Enter your email before resending the confirmation link."));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.resendConfirmation(email.trim(), language);
+      setNotice(result.message);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : localize("Chưa gửi được email. Hãy thử lại sau.", "Could not send the email. Try again later."));
     } finally {
       setBusy(false);
     }
@@ -179,15 +302,15 @@ export function AuthScreen({
         <Logo />
         <div className="story-copy">
           <span className="eyebrow">
-            <ShieldCheck size={16} /> Không gian an toàn giác quan
+            <ShieldCheck size={16} /> {localize("Không gian an toàn giác quan", "A sensory-friendly space")}
           </span>
           <h1>
-            Mỗi lời nói nhỏ,
+            {localize("Mỗi lời nói nhỏ,", "Every little word,")}
             <br />
-            <em>một bước tiến lớn.</em>
+            <em>{localize("một bước tiến lớn.", "a step forward.")}</em>
           </h1>
           <p>
-            EVE giúp trẻ bày tỏ nhu cầu, luyện nói và tự tin giao tiếp theo nhịp riêng của mình.
+            {localize("EVE giúp trẻ bày tỏ nhu cầu, luyện nói và tự tin giao tiếp theo nhịp riêng của mình.", "EVE helps children express their needs and practice speaking at their own pace.")}
           </p>
           <div className="story-points">
             <div>
@@ -195,8 +318,8 @@ export function AuthScreen({
                 <Waves />
               </span>
               <p>
-                <b>Dịu nhẹ & tập trung</b>
-                <small>Màu pastel, không âm thanh đột ngột</small>
+                <b>{localize("Dịu nhẹ & tập trung", "Calm and focused")}</b>
+                <small>{localize("Màu pastel, không âm thanh đột ngột", "Soft colors and gentle sounds")}</small>
               </p>
             </div>
             <div>
@@ -204,8 +327,8 @@ export function AuthScreen({
                 <Cloud />
               </span>
               <p>
-                <b>Luôn sẵn sàng</b>
-                <small>Lưu trên máy, không cần AI đám mây</small>
+                <b>{localize("Luôn sẵn sàng", "Available offline")}</b>
+                <small>{localize("Lưu trên máy, không cần AI đám mây", "Practice with materials saved on this device")}</small>
               </p>
             </div>
             <div>
@@ -213,14 +336,14 @@ export function AuthScreen({
                 <ShieldCheck />
               </span>
               <p>
-                <b>An toàn cho trẻ</b>
-                <small>Nội dung AI có kiểm soát và bảo vệ dữ liệu</small>
+                <b>{localize("An toàn cho trẻ", "Child safety")}</b>
+                <small>{localize("Nội dung AI có kiểm soát và bảo vệ dữ liệu", "AI safety checks and data protection")}</small>
               </p>
             </div>
           </div>
         </div>
         <div className="auth-eve">
-          <div className="speech-mini">Chào bạn, mình là EVE!</div>
+          <div className="speech-mini">{localize("Chào bạn, mình là EVE!", "Hi, I’m EVE!")}</div>
           <EveFace />
           <span className="orbit one">
             <Star />
@@ -229,7 +352,7 @@ export function AuthScreen({
             <Heart />
           </span>
         </div>
-        <span className="auth-note">Hỗ trợ con giao tiếp theo nhịp riêng</span>
+        <span className="auth-note">{localize("Hỗ trợ con giao tiếp theo nhịp riêng", "Communication at your child’s pace")}</span>
       </section>
 
       <section className="auth-panel">
@@ -238,93 +361,103 @@ export function AuthScreen({
             <Logo />
           </div>
           <div className="auth-heading">
-            <span className="hello-icon">
-              <Leaf />
-            </span>
-            <h2>{tab === "login" ? "Chào mừng trở lại" : "Bắt đầu cùng EVE"}</h2>
-            <p>
-              {tab === "login"
-                ? "Đăng nhập để tiếp tục hành trình của con."
-                : "Tạo tài khoản phụ huynh trong một phút."}
-            </p>
+            <span className="hello-icon"><Leaf /></span>
+            <h2>{authMode === "forgot"
+              ? localize("Quên mật khẩu?", "Forgot password?")
+              : authMode === "recovery"
+                ? localize("Đặt mật khẩu mới", "Set a new password")
+                : tab === "login" ? localize("Chào mừng trở lại", "Welcome back") : localize("Bắt đầu cùng EVE", "Get started with EVE")}</h2>
+            <p>{authMode === "forgot"
+              ? localize("Nhập email tài khoản để nhận liên kết khôi phục.", "Enter your account email to receive a recovery link.")
+              : authMode === "recovery"
+                ? localize("Tạo mật khẩu mới cho tài khoản Cloud của bạn.", "Choose a new password for your Cloud account.")
+                : tab === "login"
+                  ? localize("Đăng nhập để tiếp tục hành trình của con.", "Sign in to continue learning.")
+                  : localize("Tạo tài khoản phụ huynh trong một phút.", "Create a parent account.")}</p>
           </div>
-          <div className="auth-tabs">
-            <button className={tab === "login" ? "active" : ""} onClick={() => setTab("login")}>
-              Đăng nhập
-            </button>
-            <button
-              className={tab === "register" ? "active" : ""}
-              onClick={() => setTab("register")}
-            >
-              Đăng ký
-            </button>
-          </div>
-          <form onSubmit={submit} className="auth-form">
-            {tab === "register" && (
-              <label>
-                <span>Họ và tên phụ huynh</span>
-                <div className="input-wrap">
-                  <UserRound />
-                  <input name="name" required maxLength={80} placeholder="Ví dụ: Minh Anh" />
-                </div>
-              </label>
-            )}
-            {tab === "register" && (
-              <label>
-                <span>Tên gọi của bé</span>
-                <div className="input-wrap">
-                  <UserRound />
-                  <input name="childName" required maxLength={40} placeholder="Ví dụ: Bé Bơ" />
-                </div>
-              </label>
-            )}
-            <label>
-              <span>Email</span>
-              <div className="input-wrap">
-                <CircleUserRound />
-                <input
-                  type="email"
-                  name="email"
-                  required
-                  maxLength={254}
-                  placeholder="ten@email.com"
-                />
-              </div>
-            </label>
-            <label>
-              <span>Mật khẩu</span>
-              <div className="input-wrap">
-                <LockKeyhole />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  name="password"
-                  required
-                  minLength={tab === "register" ? 8 : 1}
-                  maxLength={200}
-                  placeholder={tab === "register" ? "Tối thiểu 8 ký tự" : "Nhập mật khẩu"}
-                />
-                <button
-                  type="button"
-                  className="peek"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label="Hiện mật khẩu"
-                >
-                  {showPassword ? <EyeOff /> : <Eye />}
-                </button>
-              </div>
-            </label>
-            {visibleError && <p className="error-note" role="alert">{visibleError}</p>}
-            <button className="primary auth-submit" type="submit" disabled={busy}>
-              {busy ? "Đang xử lý…" : tab === "login" ? "Đăng nhập" : "Tạo tài khoản"}
-            </button>
-            {onGuest && (
-              <button className="primary auth-submit" type="button" onClick={onGuest} disabled={busy}>
-                Tiếp tục mà không đăng nhập (chỉ bảng thẻ)
+          {authMode === "form" ? (
+            <div className="auth-tabs">
+              <button type="button" className={tab === "login" ? "active" : ""} onClick={() => { setTab("login"); setError(""); setNotice(""); }}>
+                {localize("Đăng nhập", "Sign in")}
               </button>
+              <button type="button" className={tab === "register" ? "active" : ""} onClick={() => { setTab("register"); setError(""); setNotice(""); }}>
+                {localize("Đăng ký", "Register")}
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="quiet-button" onClick={() => { setAuthMode("form"); setError(""); setNotice(""); }}>
+              <ArrowLeft /> {localize("Quay lại đăng nhập", "Back to sign in")}
+            </button>
+          )}
+          <form onSubmit={submit} className="auth-form">
+            {authMode === "form" && tab === "register" && (
+              <label>
+                <span>{localize("Họ và tên phụ huynh", "Parent’s name")}</span>
+                <div className="input-wrap"><UserRound /><input name="name" required maxLength={80} placeholder={localize("Ví dụ: Minh Anh", "E.g. Alex")} /></div>
+              </label>
             )}
-            <p className="terms">
-              Dữ liệu được lưu trên máy này. Không gửi âm thanh của bé đến dịch vụ bên ngoài.
-            </p>
+            {authMode === "form" && tab === "register" && (
+              <label>
+                <span>{localize("Tên gọi của bé", "Child’s nickname")}</span>
+                <div className="input-wrap"><UserRound /><input name="childName" required maxLength={40} placeholder={localize("Ví dụ: Bé Bơ", "E.g. Sam")} /></div>
+              </label>
+            )}
+            {(authMode === "form" || authMode === "forgot") && (
+              <label>
+                <span>Email</span>
+                <div className="input-wrap">
+                  <CircleUserRound />
+                  <input type="email" name="email" required maxLength={254} placeholder="ten@email.com" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" />
+                </div>
+              </label>
+            )}
+            {authMode === "form" && (
+              <label>
+                <span>{localize("Mật khẩu", "Password")}</span>
+                <div className="input-wrap">
+                  <LockKeyhole />
+                  <input type={showPassword ? "text" : "password"} name="password" required minLength={tab === "register" ? 8 : 1} maxLength={200} placeholder={tab === "register" ? localize("Tối thiểu 8 ký tự", "At least 8 characters") : localize("Nhập mật khẩu", "Enter password")} autoComplete={tab === "register" ? "new-password" : "current-password"} />
+                  <button type="button" className="peek" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? localize("Ẩn mật khẩu", "Hide password") : localize("Hiện mật khẩu", "Show password")}>
+                    {showPassword ? <EyeOff /> : <Eye />}
+                  </button>
+                </div>
+              </label>
+            )}
+            {authMode === "recovery" && <>
+              <label>
+                <span>{localize("Mật khẩu mới", "New password")}</span>
+                <div className="input-wrap"><LockKeyhole /><input type="password" name="newPassword" required minLength={8} maxLength={200} autoComplete="new-password" /></div>
+              </label>
+              <label>
+                <span>{localize("Xác nhận mật khẩu mới", "Confirm new password")}</span>
+                <div className="input-wrap"><LockKeyhole /><input type="password" name="confirmPassword" required minLength={8} maxLength={200} autoComplete="new-password" /></div>
+              </label>
+            </>}
+            {visibleError && <p className="error-note" role="alert">{visibleError}</p>}
+            {notice && <p className="success-note" role="status">{notice}</p>}
+            <button className="primary auth-submit" type="submit" disabled={busy || (authMode === "recovery" && !recoveryUser)}>
+              {busy ? localize("Đang xử lý…", "Please wait…") : authMode === "forgot"
+                ? localize("Gửi liên kết khôi phục", "Send recovery link")
+                : authMode === "recovery" ? localize("Cập nhật mật khẩu", "Update password")
+                  : tab === "login" ? localize("Đăng nhập", "Sign in") : localize("Tạo tài khoản", "Create account")}
+            </button>
+            {authMode === "form" && tab === "login" && <>
+              <button type="button" className="quiet-button" onClick={() => { setAuthMode("forgot"); setError(""); setNotice(""); }}>
+                {localize("Quên mật khẩu?", "Forgot password?")}
+              </button>
+              <button type="button" className="quiet-button" onClick={resendConfirmation} disabled={busy}>
+                {localize("Gửi lại email xác minh", "Resend confirmation email")}
+              </button>
+            </>}
+            {authMode === "form" && tab === "register" && <button type="button" className="quiet-button" onClick={resendConfirmation} disabled={busy}>
+              {localize("Gửi lại email xác minh", "Resend confirmation email")}
+            </button>}
+            {authMode === "form" && onGuest && <button className="primary auth-submit" type="button" onClick={onGuest} disabled={busy}>
+              {localize("Tiếp tục mà không dùng tài khoản", "Continue without an account")}
+            </button>}
+            {authMode === "form" && <p className="terms">
+              {localize("Dữ liệu được lưu trên máy này. Không gửi âm thanh của bé đến dịch vụ bên ngoài.", "Learning data is saved on this device. Microphone audio stays on the device.")}
+            </p>}
           </form>
         </div>
       </section>

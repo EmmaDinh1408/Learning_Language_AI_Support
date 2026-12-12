@@ -156,16 +156,22 @@ class OfflineMobileSpeechTests(unittest.TestCase):
         with reply:
             return reply.status, reply.headers, reply.read()
 
+    def sign_in_existing_offline_account(self):
+        database = mobile_entry._running[0].RequestHandlerClass.database
+        database.create_user("Demo", "demo@example.test", "test-pass-123", "Demo")
+        credentials = json.dumps({"email": "demo@example.test", "password": "test-pass-123"}).encode()
+        status, headers, _ = self.request("/api/auth/login", credentials, **{"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"].split(";")[0]
+        self.headers["Cookie"] += "; " + cookie
+        return cookie
+
     def test_standalone_speech_reuses_authentication_and_wav_validation(self):
         self.open_mobile()
         self.assertEqual(json.loads(self.request("/api/v2/speech/availability")[2]), {"vi": True, "en": False})
         request_headers = {"Content-Type": "audio/wav", "X-Speech-Language": "vi"}
         self.assertEqual(self.request("/api/v2/speech/transcribe", b"", **request_headers)[0], 401)
-        credentials = {"name": "Demo", "email": "demo@example.test", "password": "test-pass-123"}
-        status, headers, _ = self.request("/api/auth/register", json.dumps(credentials).encode(),
-                                          **{"Content-Type": "application/json"})
-        self.assertEqual(status, 201)
-        self.headers["Cookie"] += "; " + headers["Set-Cookie"].split(";")[0]
+        self.sign_in_existing_offline_account()
         self.assertEqual(self.request("/api/v2/speech/transcribe", b"broken", **request_headers)[0], 400)
         self.assertEqual(self.calls, [])
         self.assertEqual(json.loads(self.request("/api/v2/speech/transcribe", self.wav(), **request_headers)[2]),
@@ -177,13 +183,10 @@ class OfflineMobileSpeechTests(unittest.TestCase):
 
     def test_zipformer_selector_requires_trial_build_authenticated_vietnamese_and_valid_wav(self):
         headers = {"Content-Type": "audio/wav", "X-Speech-Language": "vi", "X-Eve-Speech-Trial": "zipformer"}
-        credentials = json.dumps({"name": "Demo", "email": "demo@example.test", "password": "test-pass-123"}).encode()
+
         transcribe = "/api/v2/speech/transcribe"
         self.open_mobile()
-        status, reply_headers, _ = self.request("/api/auth/register", credentials, **{"Content-Type": "application/json"})
-        self.assertEqual(status, 201)
-        cookie = reply_headers["Set-Cookie"].split(";")[0]
-        self.headers["Cookie"] += "; " + cookie
+        cookie = self.sign_in_existing_offline_account()
         self.assertEqual(self.request(transcribe, self.wav(), **headers)[0], 400)
         self.open_mobile(trial=True)
         self.assertEqual(self.request(transcribe, b"", **headers)[0], 401)

@@ -3,9 +3,10 @@
 import json
 import re
 from dataclasses import dataclass
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .offline_companion import offline_reply
+from .knowledge import retrieve
+from .offline_companion import offline_reply, product_knowledge_reply
 
 
 class CompanionUnavailable(Exception):
@@ -17,7 +18,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-OPENER = build_opener(NoRedirect())
+OPENER = build_opener(ProxyHandler({}), NoRedirect())
 SAFEGUARD = re.compile(
     r"(?:tự tử|tự làm đau|muốn chết|đánh con|đánh cháu|bị đánh|bị xâm hại|kill myself|hurt myself|want to die|someone hit me|being abused)",
     re.IGNORECASE,
@@ -105,7 +106,39 @@ def reply(text, locale, history, memories):
             else 'You can tell a grown-up nearby, “I need help.”',
             "fallback",
         )
+    product_ans = product_knowledge_reply(text, locale)
+    if product_ans:
+        return CompanionReply(product_ans, "product_knowledge")
     return CompanionReply(
         offline_reply(text, locale, history, memories, preference_fn=preference_from),
         "fallback",
     )
+
+
+def demo_reply(text, locale, history):
+    """Use the loopback model for synthetic sessions, without profile memories."""
+    if SAFEGUARD.search(text) or CAREGIVER.fullmatch(text.strip()) or PRIVATE.search(text) or retrieve(text, locale):
+        return reply(text, locale, [], [])
+    recent = history[-4:]
+    context = []
+    for child, eve in zip(recent[::2], recent[1::2], strict=True):
+        if not any(PRIVATE.search(turn["content"]) or SAFEGUARD.search(turn["content"]) for turn in (child, eve)):
+            context.extend((child, eve))
+    try:
+        response = _post("http://127.0.0.1:18183/v1/chat/completions", {
+            "model": "eve-qwen-demo",
+            "messages": [
+                {"role": "system", "content": _instruction(locale, [])},
+                *context,
+                {"role": "user", "content": text},
+            ],
+            "chat_template_kwargs": {"enable_thinking": False},
+            "max_tokens": 100,
+            "temperature": 0,
+        }, timeout=15)
+        result = _extract(response["choices"][0]["message"]["content"])
+        if SAFEGUARD.search(result) or PRIVATE.search(result):
+            raise CompanionUnavailable("Unexpected demo reply")
+        return CompanionReply(result, "local")
+    except (CompanionUnavailable, KeyError, IndexError, TypeError):
+        return reply(text, locale, [], [])

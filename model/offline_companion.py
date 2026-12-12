@@ -274,17 +274,84 @@ def _handle_alphabet(cleaned: str, folded: str, last_eve: str, vi: bool) -> str 
     return None
 
 
+def product_knowledge_reply(text: str, locale: str) -> str | None:
+    """Managed local product knowledge for EVE (Milestone D).
+
+    Answers direct questions about EVE's name, purpose, and offline capabilities
+    deterministically before generic intent matching or fallbacks.
+    """
+    cleaned = unicodedata.normalize("NFC", " ".join(text.strip().split()))
+    folded = _fold(cleaned)
+    vi = locale == "vi"
+
+    # App name questions ("Ứng dụng này tên gì?", "App này tên gì?", "What is this app called?")
+    if re.search(
+        r"(?:\b(ung dung|app|phan mem|chuong trinh)\b.*\b(ten gi|ten la gi|goi la gi|la gi)\b"
+        r"|\b(ten ung dung|ten app|ten phan mem)\b"
+        r"|\b(what is this app|what's this app|name of this app|app called|what app is this)\b)",
+        folded,
+    ):
+        return (
+            "Ứng dụng này tên là EVE. EVE giúp con giao tiếp, học từ mới và luyện nói mỗi ngày."
+            if vi else
+            "This app is called EVE. EVE helps you communicate, learn new words, and practice speaking every day."
+        )
+
+    # Capabilities ("EVE có thể làm gì?", "Ứng dụng này làm được gì?", "What can EVE do?")
+    if re.search(
+        r"(?:\b(eve|ung dung|app)\b.*\b(lam gi|lam duoc gi|giup gi|co the lam gi|dung de lam gi)\b"
+        r"|\b(what can eve do|what does eve do|how can eve help|what can this app do)\b)",
+        folded,
+    ):
+        return (
+            "EVE có thể giúp con giao tiếp bằng thẻ AAC, học từ vựng, tập mẫu câu và luyện nói."
+            if vi else
+            "EVE can help you communicate with AAC cards, learn vocabulary, practice sentence patterns, and speak."
+        )
+
+    # Offline capabilities ("EVE có dùng khi mất mạng không?", "Does EVE work offline?")
+    if re.search(
+        r"(?:\b(eve|ung dung|app)\b.*\b(ngoai tuyen|offline|mat mang|khong co mang)\b"
+        r"|\b(does eve work offline|work without internet)\b)",
+        folded,
+    ):
+        return (
+            "Có! Bảng giao tiếp AAC, giọng đọc cục bộ và các bài học của EVE vẫn dùng được ngay cả khi không có mạng."
+            if vi else
+            "Yes! EVE's AAC board, local voice, and daily lessons still work even without internet."
+        )
+
+    # Direct identity ("EVE là ai?", "Bạn là ai?", "Bạn tên gì?", "Who are you?")
+    if re.search(
+        r"\b(eve la ai|ban la ai|ban ten gi|ban ten la gi|ten ban la gi|ten gi|ten la gi|who are you|what is your name|your name)\b",
+        folded,
+    ):
+        return (
+            "Mình là EVE, trợ lý giao tiếp và học ngôn ngữ giúp con tập nói mỗi ngày."
+            if vi else
+            "I am EVE, your communication and language companion for practicing words and speaking every day."
+        )
+
+    return None
+
+
 def offline_reply(text: str, locale: str, history=None, memories=None, preference_fn=None) -> str:
     cleaned = unicodedata.normalize("NFC", " ".join(text.strip().split()))
     folded = _fold(cleaned)
     vi = locale == "vi"
     last_eve = _last_eve(history)
 
+    # 0. Managed Local Product Knowledge (prevents irrelevant fallbacks on EVE questions)
+    product_ans = product_knowledge_reply(cleaned, locale)
+    if product_ans:
+        return product_ans
+
     # 1. Active riddle or story follow-up
-    riddle_answer = _handle_riddle_followup(folded, last_eve, vi)
+    explicit_request = re.search(r"\b(?:muon|thich|want|like)\b", folded)
+    riddle_answer = None if explicit_request else _handle_riddle_followup(folded, last_eve, vi)
     if riddle_answer:
         return riddle_answer
-    story_next = _handle_story_followup(folded, last_eve, vi)
+    story_next = None if explicit_request else _handle_story_followup(folded, last_eve, vi)
     if story_next:
         return story_next
 
@@ -312,6 +379,12 @@ def offline_reply(text: str, locale: str, history=None, memories=None, preferenc
         return math_reply
 
     # 4. Bilingual translation from 50 AAC cards & animals
+    if re.search(r"\b(?:hoc|luyen|tap) (?:noi )?tieng anh\b", folded):
+        return _next_vocab_reply(history, vi)
+    if re.search(r"\b(?:khong hieu|chua hieu|don't understand|do not understand)\b", folded):
+        return ("Con muốn EVE giải thích lại phần nào?" if vi else "Which part would you like me to explain again?")
+    if re.search(r"\b(?:noi chuyen|tam su|tro chuyen) voi\b", folded):
+        return ("Con muốn nói gì với người thân của mình?" if vi else "What would you like to tell them?")
     translation = _handle_translation(folded, vi)
     if translation:
         return translation
@@ -339,8 +412,13 @@ def offline_reply(text: str, locale: str, history=None, memories=None, preferenc
 
     # 9. Specific animals (longer multi-word keys first)
     for key in sorted(ANIMALS, key=len, reverse=True):
-        if re.search(rf"\b{re.escape(key)}\b", folded):
-            vi_name, en_name, vi_sound, en_sound, fact = ANIMALS[key]
+        vi_name, en_name, vi_sound, en_sound, fact = ANIMALS[key]
+        term = key
+        search_text = folded
+        if vi and not cleaned.isascii() and key != en_name:
+            term = vi_name.removeprefix("con ")
+            search_text = cleaned.casefold()
+        if re.search(rf"\b{re.escape(term)}\b", search_text):
             if vi:
                 return f"{vi_name.capitalize()} ({en_name}) kêu {vi_sound} và {fact} đó con! Con thích nghe về con vật nào nữa không?"
             return f"A {en_name} says {en_sound} and {fact}! Would you like to talk about another animal?"
@@ -414,12 +492,23 @@ def offline_reply(text: str, locale: str, history=None, memories=None, preferenc
     if vi and want_vi and not PRIVATE.search(want_vi.group(1)):
         goal = want_vi.group(1).strip()
         if len(goal) <= 60:
-            return f"Nghe hay quá! Con muốn {goal} cùng EVE nhé. Con muốn mình bắt đầu từ bước nào trước?"
+            return f"Con muốn {goal} à? Con kể thêm cho EVE nghe nhé."
     want_en = re.match(r"^i\s+want(?:\s+to)?\s+(.+?)[\s.!?]*$", cleaned, re.IGNORECASE)
     if not vi and want_en and not PRIVATE.search(want_en.group(1)):
         goal = want_en.group(1).strip()
         if len(goal) <= 60:
             return f"That sounds great! You want to {goal}. Where should we start?"
 
-    return ("EVE nghe con nói rồi! Con có thể kể thêm một chút, hoặc mình cùng học bảng chữ cái, đếm số, chơi đố vui hay kể chuyện nhé?"
-            if vi else "I hear you! Would you like to tell me more, or try the alphabet, counting, a riddle, or a story?")
+    # 16. Unclear / noise utterance vs honest neutral unknown fallback (Milestone D: never invent random suggestions!)
+    if len(folded) <= 1 or re.fullmatch(r"(a+|o+|u+|uh+|um+|hm+|er+|mm+)[.!?\s]*", folded):
+        return (
+            "EVE chưa nghe rõ câu nói vừa rồi. Con có thể nói lại chậm hơn hoặc chọn thẻ giao tiếp."
+            if vi else
+            "EVE didn't hear that clearly. You can say it again slowly or choose an AAC card."
+        )
+
+    return (
+        "EVE chưa hiểu rõ câu hỏi này. Con có thể nói lại hoặc chọn thẻ giao tiếp."
+        if vi else
+        "EVE didn't quite understand that question. You can say it again or choose an AAC card."
+    )

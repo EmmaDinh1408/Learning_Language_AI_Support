@@ -1415,11 +1415,17 @@
 .quiet-button svg {
   width: 15px;
 }
-.error-note {
+.error-note,
+.success-note {
   display: block;
   margin-top: 10px;
-  color: #b76c37;
   font-size: 10px;
+}
+.error-note {
+  color: #b76c37;
+}
+.success-note {
+  color: #43856a;
 }
 .add-card-modal {
   width: min(100%, 900px);

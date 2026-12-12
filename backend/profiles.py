@@ -29,10 +29,16 @@ class ProfileAccount(ScenarioAccount):
         super().__init__()
         self.identity = identity
         self.profile = profile
+        self.bound_owner = None
+
+    def _request(self, method, path, body, session=None, *args, **kwargs):
+        if self.bound_owner and session and (not self.identity.session or self.identity.session.owner_id != self.bound_owner):
+            raise ScenarioServiceError(401, "Phiên của hồ sơ đã thay đổi.")
+        return super()._request(method, path, body, session, *args, **kwargs)
 
     def data(self, method, path, body, session):
         table, _, query = path.partition("?")
-        if table in CLOUD_TABLES:
+        if self.profile and table in CLOUD_TABLES:
             table = CLOUD_TABLES[table]
             params = dict(parse_qsl(query))
             params["profile_id"] = f"eq.{self.profile}"
@@ -46,7 +52,7 @@ class ProfileAccount(ScenarioAccount):
         return super().data(method, path, body, session)
 
     def rpc(self, name, body, session):
-        if name == "eve_clear_device_history":
+        if self.profile and name == "eve_clear_device_history":
             name, body = "eve_clear_profile_history", {**body, "child": self.profile}
         return super().rpc(name, body, session)
 
@@ -85,6 +91,8 @@ class ProfileCatalog:
                     account_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL
                 );
             """)
+            if "cloud_primary" not in {row["name"] for row in connection.execute("PRAGMA table_info(eve_children)")}:
+                connection.execute("ALTER TABLE eve_children ADD COLUMN cloud_primary INTEGER NOT NULL DEFAULT 0")
 
     def _default(self, connection, user):
         owner = user["id"]
@@ -99,7 +107,8 @@ class ProfileCatalog:
         if row:
             return row["id"]
         profile = str(uuid4())
-        connection.execute("INSERT INTO eve_children(id,account_id) VALUES (?,?)", (profile, owner))
+        connection.execute("INSERT INTO eve_children(id,account_id,cloud_primary) VALUES (?,?,?)",
+                           (profile, owner, int(user.get("authProvider") == "supabase")))
         return profile
 
     def resolve(self, user, requested=None):
@@ -117,20 +126,23 @@ class ProfileCatalog:
             row = connection.execute("SELECT * FROM eve_children WHERE id=? AND account_id=? AND deleted=0",
                                      (profile, user["id"])).fetchone()
             require(row, "Hồ sơ không khả dụng trên thiết bị này.", 404)
-            return profile, self._workspace(profile)
+            return profile, self._workspace(profile, cloud_primary=bool(row["cloud_primary"]))
 
-    def _workspace(self, profile):
+    def _workspace(self, profile, cloud_primary=False):
         if profile not in self.workspaces:
             path = self.database.path.with_name(self.database.path.stem + "-children") / (profile + ".sqlite3")
-            account = ProfileAccount(self.identity, profile)
-            self.workspaces[profile] = Workspace(type(self.database)(path), account=account, profile=profile)
+            remote = None if cloud_primary else profile
+            account = ProfileAccount(self.identity, remote)
+            self.workspaces[profile] = Workspace(type(self.database)(path), account=account, profile=remote)
         return self.workspaces[profile]
 
     def attach(self, profile, workspace, user):
-        if profile != PRIMARY and user.get("authProvider") == "supabase":
+        if isinstance(workspace.account, ProfileAccount) and user.get("authProvider") == "supabase":
             session = self.identity.session
-            if session and session.owner_id == user.get("externalId") and workspace.account.session is not session:
-                workspace.account.replace(session)
+            if session and session.owner_id == user.get("externalId"):
+                workspace.account.bound_owner = session.owner_id
+                if workspace.account.session is not session:
+                    workspace.account.replace(session)
 
     def list(self, user, profile, current, token):
         with current.database.connect() as connection:
@@ -189,23 +201,6 @@ class ProfileCatalog:
                     connection.execute("DELETE FROM device_profile WHERE id=1")
                     connection.execute("DELETE FROM device_history_deletions")
 
-    def approved_proposals(self, user, profile, workspace, token):
-        with workspace.database.connect() as connection:
-            workspace._parent(workspace._row(connection), token, int(time.time()))
-        session = self.identity.session
-        if not session or session.owner_id != user.get("externalId"):
-            return {"items": []}
-        query = urlencode({"profile_id": "eq." + profile, "owner_id": "eq." + session.owner_id,
-                           "status": "eq.approved", "select": "id,kind,title,detail", "limit": "20",
-                           "order": "created_at.desc"})
-        try:
-            rows = self.identity.data("GET", "eve_specialist_proposals?" + query, None, session)
-        except ScenarioServiceError as exc:
-            if exc.status == 404:
-                return {"items": []}
-            raise WorkspaceError(exc.status, "Chưa tải được đề xuất đã chấp thuận.") from exc
-        return {"items": rows if isinstance(rows, list) else []}
-
     def mutate(self, user, profile, current, body, token):
         operation = body.get("operation")
         with self.lock, current.database.connect() as connection:
@@ -248,6 +243,12 @@ class ProfileCatalog:
                 return {"id": identifier}
             require(body.get("confirmation") == self._name(identifier, user, target),
                     "Nhập đúng tên hồ sơ để xóa.", 409)
+            if "pin" in body and body.get("pin") is not None:
+                import hmac
+                from .workspace import pin_hash, pin_value
+                supplied_pin = pin_value(body.get("pin"))
+                require(hmac.compare_digest(parent["verifier"], pin_hash(supplied_pin, parent["salt"])),
+                        "PIN xác nhận không đúng.", 403)
             require(identifier != profile, "Hãy chuyển sang hồ sơ khác trước khi xóa.", 409)
             with target.sync_lock:
                 session = self.identity.session

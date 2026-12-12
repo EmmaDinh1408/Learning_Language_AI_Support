@@ -3,13 +3,16 @@
 import base64
 import binascii
 import io
+import json
+import re
 import time
 import wave
 from datetime import datetime, timezone
 from threading import Lock
 from uuid import UUID, uuid4
 
-from model import companion
+from model import child_safety, companion
+from .scenario_account import ScenarioServiceError
 
 
 class ChatError(Exception):
@@ -71,7 +74,8 @@ def initialize(database):
                 save_history INTEGER NOT NULL DEFAULT 0,
                 cloud_sync INTEGER NOT NULL DEFAULT 0,
                 online_ai INTEGER NOT NULL DEFAULT 0,
-                linked_owner TEXT
+                linked_owner TEXT,
+                voicebot_config TEXT
             );
             CREATE TABLE IF NOT EXISTS companion_turns (
                 id TEXT PRIMARY KEY,
@@ -94,16 +98,21 @@ def initialize(database):
                 PRIMARY KEY(profile_id, collection)
             );
         """)
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(companion_settings)")}
+        if "voicebot_config" not in columns:
+            connection.execute("ALTER TABLE companion_settings ADD COLUMN voicebot_config TEXT")
 
 
 class DeviceChat:
-    def __init__(self, database, account, authorize):
+    def __init__(self, database, account, authorize, profile=None):
         self.sync_active = lambda: True
         self.database = database
         self.account = account
         self.authorize = authorize
+        self.profile = profile
         self.turn_lock = Lock()
         self.sync_lock = Lock()
+        self.last_cloud_status = "offline"
         initialize(database)
 
     def dispatch(self, method, path, query, body, token):
@@ -134,7 +143,62 @@ class DeviceChat:
     def _settings(connection):
         return connection.execute("SELECT * FROM companion_settings WHERE profile_id = 1").fetchone()
 
-    def turn(self, body):
+    @staticmethod
+    def _voicebot_config(prefs):
+        raw = prefs["voicebot_config"] if prefs and "voicebot_config" in prefs.keys() else None
+        return child_safety.normalize_config(raw)
+
+    def _cloud_voice_reply(self, clean_text, locale, clean_history, config):
+        if not self.account or not self.account.configured:
+            self.last_cloud_status = "offline"
+            return None
+        session = self.account.session
+        if not session or not session.owner_id:
+            self.last_cloud_status = "consent_required"
+            return None
+        body = {
+            "locale": locale,
+            "text": clean_text,
+            "ageGroup": config["ageGroup"],
+            "replyLength": config["replyLength"],
+            "topics": config["topics"],
+            "history": clean_history,
+            "profileId": self.profile or "00000000-0000-0000-0000-000000000000",
+        }
+        try:
+            try:
+                result = self.account._post("/functions/v1/voice-companion", body, session, timeout=15)
+            except ScenarioServiceError as exc:
+                if exc.status != 401:
+                    raise
+                session = self.account.refresh(session)
+                result = self.account._post("/functions/v1/voice-companion", body, session, timeout=15)
+        except ScenarioServiceError as exc:
+            self.last_cloud_status = {403: "consent_required", 429: "limit"}.get(exc.status, "unavailable")
+            return None
+        if self.account.session is not session or not isinstance(result, dict):
+            self.last_cloud_status = "unavailable"
+            return None
+        provider = result.get("provider")
+        if result.get("status") == "disabled":
+            self.last_cloud_status = "disabled"
+            return None
+        if result.get("status") != "ok" or provider != "gemini":
+            self.last_cloud_status = "unavailable"
+            return None
+        safe_text = child_safety.validate_output(result.get("text"), locale, config)
+        if not safe_text:
+            self.last_cloud_status = "unavailable"
+            return None
+        model, label = result.get("model"), result.get("modelLabel")
+        meta = {}
+        if (isinstance(model, str) and re.fullmatch(r"[a-z0-9][a-z0-9./_-]{0,100}", model)
+                and isinstance(label, str) and re.fullmatch(r"[A-Za-z0-9 .()/_-]{1,100}", label)):
+            meta = {"model": model, "modelLabel": label}
+        self.last_cloud_status = "ok"
+        return companion.CompanionReply(safe_text, provider), meta
+
+    def turn(self, body, *, qwen_demo=False):
         identifier = uuid(body.get("id"))
         session_id = uuid(body.get("sessionId"))
         locale, text = body.get("locale"), body.get("text")
@@ -144,6 +208,9 @@ class DeviceChat:
         audio = recording(body.get("audio"))
         check(self.turn_lock.acquire(blocking=False), "EVE đang trả lời một lượt khác.", 409)
         try:
+            if qwen_demo:
+                answer = companion.demo_reply(text, locale, history)
+                return {"text": answer.text, "provider": answer.provider, "saved": False}
             with self.database.connect() as connection:
                 profile = connection.execute("SELECT salt FROM device_profile WHERE id = 1").fetchone()
                 salt = profile["salt"] if profile else None
@@ -156,7 +223,21 @@ class DeviceChat:
                 memories = [row["fact"] for row in connection.execute("""
                     SELECT fact FROM companion_memories WHERE deleted = 0 ORDER BY changed_at DESC LIMIT 12
                 """)] if settings and settings["save_history"] else []
-            answer = companion.reply(text, locale, history, memories)
+                vb_config = self._voicebot_config(settings)
+            check_in = child_safety.inspect_input(text, locale, vb_config)
+            meta = {}
+            if not check_in.allow_cloud:
+                provider = "safeguard" if check_in.category == "safeguard" else "fallback"
+                answer = companion.CompanionReply(check_in.safe_reply, provider)
+            elif settings and settings["online_ai"] and vb_config["aiMode"] != "offline":
+                clean_history = child_safety.sanitize_history(history)
+                cloud = self._cloud_voice_reply(check_in.clean_text, locale, clean_history, vb_config)
+                if cloud is not None:
+                    answer, meta = cloud
+                else:
+                    answer = companion.reply(text, locale, history, memories)
+            else:
+                answer = companion.reply(text, locale, history, memories)
             saved = False
             with self.database.connect() as connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -178,7 +259,8 @@ class DeviceChat:
                             INSERT INTO companion_memories(id, profile_id, fact, changed_at) VALUES (?, 1, ?, ?)
                         """, (str(uuid4()), fact, now))
                     saved = True
-            return {"text": answer.text, "provider": answer.provider, "saved": saved}
+            return {"text": answer.text, "provider": answer.provider, "saved": saved,
+                    "cloudStatus": meta.get("cloudStatus", self.last_cloud_status), **meta}
         finally:
             self.turn_lock.release()
 
@@ -197,13 +279,18 @@ class DeviceChat:
             SELECT id, fact FROM companion_memories WHERE deleted = 0 ORDER BY changed_at DESC
         """)]
         prefs = self._settings(connection)
+        can_sync = bool(self.account and self.account.session and self.account.session.owner_id)
+        can_online = bool(self.account and self.account.configured and can_sync)
         return {
             "turns": turns, "before": f"{turns[-1]['created_at']}|{turns[-1]['id']}" if more else None,
             "memories": memories, "saveHistory": bool(prefs and prefs["save_history"]),
             "cloudSync": bool(prefs and prefs["cloud_sync"]),
-            "onlineAi": False,
-            "canSync": bool(self.account.session and self.account.session.owner_id),
-            "canOnline": False,
+            "onlineAi": bool(prefs and prefs["online_ai"]) and can_online,
+            "canSync": can_sync,
+            "canOnline": can_online,
+            "voicebotConfig": self._voicebot_config(prefs),
+            "cloudStatus": self.last_cloud_status,
+            "mandatoryProtections": child_safety.MANDATORY_PROTECTIONS,
             "pendingSync": bool(connection.execute("""
                 SELECT 1 FROM companion_turns WHERE dirty = 1
                 UNION ALL SELECT 1 FROM companion_memories WHERE dirty = 1 LIMIT 1
@@ -213,18 +300,40 @@ class DeviceChat:
     def settings(self, connection, body):
         save, sync, online = (body.get(key) for key in ("saveHistory", "cloudSync", "onlineAi"))
         check(all(type(value) is bool for value in (save, sync, online)), "Lựa chọn không hợp lệ.")
-        session = self.account.session
+        session = self.account.session if self.account else None
         check(not sync or session and session.owner_id, "Hãy liên kết tài khoản phụ huynh.", 409)
-        check(not online, "AI trực tuyến cho trẻ đang tắt.", 409)
+        check(not online or (self.account and self.account.configured and session and session.owner_id),
+              "Hãy liên kết tài khoản phụ huynh để bật AI trực tuyến an toàn.", 409)
         prefs = self._settings(connection)
         owner = prefs["linked_owner"] if prefs else None
         check(not sync or owner in (None, session.owner_id), "Hồ sơ đã liên kết với tài khoản khác.", 409)
+        raw_vb = body.get("voicebotConfig")
+        if raw_vb is not None:
+            check(isinstance(raw_vb, dict), "Cấu hình VoiceBot không hợp lệ.")
+            vb_json = json.dumps(child_safety.normalize_config(raw_vb))
+        else:
+            vb_json = json.dumps(self._voicebot_config(prefs))
+        if self.account and self.account.configured and session and session.owner_id:
+            try:
+                self.account.rpc("eve_set_child_consent", {
+                    "profile": self.profile or "00000000-0000-0000-0000-000000000000",
+                    "is_granted": bool(online),
+                    "policy_ver": "eve-5.1.1-child-safety",
+                    "provider_scope": "groq",
+                    "evidence": "parent_pin_toggle" if online else "parent_pin_revoke",
+                }, session)
+            except ScenarioServiceError:
+                check(not online, "Chưa đồng bộ được trạng thái đồng ý lên máy chủ. Vui lòng thử lại khi có mạng.", 409)
         connection.execute("""
-            INSERT INTO companion_settings(profile_id, save_history, cloud_sync, online_ai, linked_owner)
-            VALUES (1, ?, ?, ?, ?)
+            INSERT INTO companion_settings(profile_id, save_history, cloud_sync, online_ai, linked_owner, voicebot_config)
+            VALUES (1, ?, ?, ?, ?, ?)
             ON CONFLICT(profile_id) DO UPDATE SET save_history=excluded.save_history, cloud_sync=excluded.cloud_sync,
-                online_ai=excluded.online_ai, linked_owner=excluded.linked_owner
-        """, (save, sync, online, session.owner_id if sync else owner))
+                online_ai=excluded.online_ai, linked_owner=excluded.linked_owner, voicebot_config=excluded.voicebot_config
+        """, (save, sync, online, session.owner_id if sync else owner, vb_json))
+        if not online:
+            self.last_cloud_status = "offline"
+        if raw_vb is not None:
+            connection.execute("UPDATE device_profile SET sync_dirty = 1 WHERE id = 1 AND workspace_sync_owner IS NOT NULL")
         return {"ok": True}
 
     @staticmethod

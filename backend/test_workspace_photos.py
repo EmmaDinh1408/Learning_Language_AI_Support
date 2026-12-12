@@ -29,15 +29,19 @@ class PilotPhotoSyncTests(unittest.TestCase):
                 return [{"enabled": enrolled}]
             if not path.startswith("eve_device_workspace?"):
                 return []
-            if method == "GET":
-                return [copy.deepcopy(cloud_workspace)] if cloud_workspace else []
+            return [copy.deepcopy(cloud_workspace)] if cloud_workspace else []
+
+        def rpc(name, body, session):
+            self.assertEqual(name, "eve_store_workspace_v5")
             nonlocal fail_commit
             if fail_commit:
                 fail_commit = False
                 raise ScenarioServiceError(503, "Temporary workspace failure")
+            self.assertEqual(body["base"], cloud_workspace.get("server_updated"))
+            revision = str(uuid4())
             cloud_workspace.clear()
-            cloud_workspace.update(copy.deepcopy(body))
-            return {}
+            cloud_workspace.update(copy.deepcopy(body["snapshot"]), server_updated=revision)
+            return revision
 
         def storage(method, path, image, session):
             self.assertEqual(session.owner_id, owner)
@@ -57,7 +61,7 @@ class PilotPhotoSyncTests(unittest.TestCase):
                 token = workspace.authorize_parent("357913", "Synthetic profile")["token"]
                 workspace.account.replace(Session("fake-token", owner))
                 workspace.dispatch("POST", "parent/workspace-sync", {}, {"enabled": True}, token)
-                for name, side_effect in (("data", data), ("card_photo", storage)):
+                for name, side_effect in (("data", data), ("card_photo", storage), ("rpc", rpc)):
                     patcher = patch.object(workspace.account, name, side_effect=side_effect)
                     patcher.start()
                     self.addCleanup(patcher.stop)
@@ -86,6 +90,9 @@ class PilotPhotoSyncTests(unittest.TestCase):
             self.assertEqual(objects[remote_card["photoPath"]], jpg)
             self.assertNotIn("photo", remote_card)
             missing_photo = True
+            for device in (second, third):
+                with device.database.connect() as connection:
+                    connection.execute("UPDATE device_profile SET sync_dirty = 0 WHERE id = 1")
             self.assertEqual(synchronize(second)["status"], "pending")
             self.assertEqual(cards(second), [])
             missing_photo = False

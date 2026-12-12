@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.cookies import SimpleCookie
@@ -218,6 +219,17 @@ class Database:
             raise ApiError(HTTPStatus.UNAUTHORIZED, "Email or password is incorrect.")
         return self.public_user(row)
 
+    def authenticate_offline(self, email: str, password: str) -> dict:
+        """Verify a password against the PBKDF2 verifier kept for accounts that already signed in here."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if row is None:
+            raise ApiError(HTTPStatus.UNAUTHORIZED, "Email or password is incorrect.")
+        candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), row["password_salt"], PBKDF2_ROUNDS)
+        if not hmac.compare_digest(candidate, row["password_hash"]):
+            raise ApiError(HTTPStatus.UNAUTHORIZED, "Email or password is incorrect.")
+        return self.public_user(row)
+
     def has_local_account(self, email: str) -> bool:
         with self.connect() as connection:
             row = connection.execute(
@@ -226,7 +238,7 @@ class Database:
         return bool(row and row["auth_provider"] == "local")
 
     def create_external_user(
-        self, external_id: str, email: str, name: str, child_name: str, language: str, password: str
+        self, external_id: str, email: str, name: str, child_name: str, language: str, password: str | None
     ) -> dict:
         with self.connect() as connection:
             row = connection.execute("SELECT * FROM users WHERE external_id = ?", (external_id,)).fetchone()
@@ -236,27 +248,45 @@ class Database:
                 if row["external_id"] not in (None, external_id):
                     raise ApiError(HTTPStatus.CONFLICT, "This email is already linked to another account.")
                 if row["auth_provider"] == "local":
+                    if password is None:
+                        raise ApiError(
+                            HTTPStatus.CONFLICT,
+                            "This email has a local account. Sign in with its existing password to link it.",
+                        )
                     candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), row["password_salt"], PBKDF2_ROUNDS)
                     if not hmac.compare_digest(candidate, row["password_hash"]):
                         raise ApiError(
                             HTTPStatus.CONFLICT,
                             "This email has a local account. Use its existing password to link it.",
                         )
-                connection.execute(
-                    """UPDATE users SET name = ?, email = ?, child_name = ?, language = ?,
-                    auth_provider = 'supabase', external_id = ? WHERE id = ?""",
-                    (name, email, child_name, language, external_id, row["id"]),
-                )
+                if password is None:
+                    connection.execute(
+                        """UPDATE users SET name = ?, email = ?, child_name = ?, language = ?,
+                        auth_provider = 'supabase', external_id = ? WHERE id = ?""",
+                        (name, email, child_name, language, external_id, row["id"]),
+                    )
+                else:
+                    salt = secrets.token_bytes(16)
+                    verifier = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS)
+                    connection.execute(
+                        """UPDATE users SET name = ?, email = ?, child_name = ?, language = ?,
+                        auth_provider = 'supabase', external_id = ?, password_salt = ?, password_hash = ?
+                        WHERE id = ?""",
+                        (name, email, child_name, language, external_id, salt, verifier, row["id"]),
+                    )
                 updated = connection.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
                 return self.public_user(updated)
 
             user_id = secrets.token_urlsafe(16)
             now = datetime.now(timezone.utc).isoformat()
+            salt = secrets.token_bytes(16)
+            offline_verifier_password = password or secrets.token_urlsafe(32)
+            verifier = hashlib.pbkdf2_hmac("sha256", offline_verifier_password.encode(), salt, PBKDF2_ROUNDS)
             connection.execute(
                 """INSERT INTO users
                 (id, name, email, password_salt, password_hash, child_name, language, created_at, auth_provider, external_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'supabase', ?)""",
-                (user_id, name, email, secrets.token_bytes(16), secrets.token_bytes(32),
+                (user_id, name, email, salt, verifier,
                  child_name, language, now, external_id),
             )
             connection.execute("INSERT INTO preferences (user_id) VALUES (?)", (user_id,))
@@ -279,6 +309,17 @@ class Database:
             )
             created = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         return self.public_user(created)
+
+    def update_external_password(self, user_id: str, password: str) -> None:
+        salt = secrets.token_bytes(16)
+        verifier = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS)
+        with self.connect() as connection:
+            updated = connection.execute(
+                "UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ? AND auth_provider = 'supabase'",
+                (salt, verifier, user_id),
+            )
+            if updated.rowcount != 1:
+                raise ApiError(HTTPStatus.NOT_FOUND, "Cloud account profile is not available on this device.")
 
     @staticmethod
     def public_user(row: sqlite3.Row) -> dict:
@@ -396,9 +437,52 @@ class EveHandler(BaseHTTPRequestHandler):
         user = self.database.get_user_for_token(token)
         if user and user["authProvider"] == "supabase":
             session = self.server.identity.session
-            if not session or session.owner_id != user["externalId"]:
+            if session and session.owner_id != user["externalId"]:
                 return None
+            if not session and not getattr(self.server, "standalone", False):
+                return None
+            # Standalone (phone): the encrypted Cloud session may be unavailable while offline.
+            # The local session stays valid so the child is never logged out; Cloud features
+            # report "not signed in" instead of dropping local data.
         return user
+
+    def _login_fallback(self, email: str, password: str, exc: ScenarioServiceError):
+        """Handle a rejected/unreachable Cloud login without ever locking the user out.
+
+        * Cloud unreachable (status >= 500 / network) -> verified offline login for an
+          account that was previously signed in on this device.
+        * Cloud rejected the credentials but a legacy local-only account matches -> keep it
+          working and try to migrate it into Supabase Auth so it survives reinstalls.
+        """
+        standalone = bool(getattr(self.server, "standalone", False))
+        if exc.status in {400, 401, 403, 422}:
+            if not self.database.has_local_account(email):
+                return None
+            try:
+                legacy = self.database.authenticate(email, password)
+            except ApiError:
+                return None
+            try:
+                session = self.server.identity.register(
+                    email, password, legacy["name"], legacy["childName"])
+                user = self._external_user(
+                    session, password, legacy["name"], legacy["childName"])
+            except (ScenarioServiceError, ApiError):
+                user = None
+                session = None
+            if user is not None and session is not None:
+                token = self._create_external_session(session, user)
+                return HTTPStatus.OK, {"user": user, "migrated": True}, self._session_cookie(token)
+            token = self.database.create_session(legacy["id"])
+            return HTTPStatus.OK, {"user": legacy, "cloudPending": True}, self._session_cookie(token)
+        if exc.status >= 500 and standalone:
+            try:
+                user = self.database.authenticate_offline(email, password)
+            except ApiError:
+                return None
+            token = self.database.create_session(user["id"])
+            return HTTPStatus.OK, {"user": user, "offline": True}, self._session_cookie(token)
+        return None
 
     def _require_user(self) -> dict:
         user = self._user_for_token(self._token())
@@ -450,16 +534,38 @@ class EveHandler(BaseHTTPRequestHandler):
         return token
 
     @staticmethod
-    def _external_auth_error(exc: ScenarioServiceError, *, registration=False):
-        if registration and exc.status == 409:
-            return ApiError(HTTPStatus.CONFLICT, str(exc))
-        if registration and exc.status in {400, 422}:
-            return ApiError(HTTPStatus.CONFLICT, "This email already has an account.")
-        if exc.status in {400, 401, 403}:
-            return ApiError(HTTPStatus.UNAUTHORIZED, "Email or password is incorrect.")
-        if exc.status in {409, 422}:
-            return ApiError(HTTPStatus.CONFLICT, "This email already has an account.")
-        return ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "The shared account service is unavailable.")
+    def _external_auth_error(exc: ScenarioServiceError, *, registration=False, language="vi"):
+        vi = language == "vi"
+        code = exc.code
+        if code == "email_confirmation_required":
+            message = "Hãy xác minh email từ liên kết mới nhất rồi đăng nhập." if vi else "Check your email for the confirmation link, then sign in."
+            return ApiError(HTTPStatus.CONFLICT, message)
+        if code == "email_not_confirmed":
+            message = "Email chưa được xác minh. Hãy mở liên kết xác minh mới nhất hoặc gửi lại email." if vi else "Email is not confirmed. Open the latest confirmation link or resend it."
+            return ApiError(HTTPStatus.FORBIDDEN, message)
+        if code in {"weak_password", "password_too_short"}:
+            message = "Mật khẩu chưa đáp ứng chính sách bảo mật của tài khoản." if vi else "The password does not meet the account security policy."
+            return ApiError(HTTPStatus.BAD_REQUEST, message)
+        if code in {"over_email_send_rate_limit", "over_request_rate_limit", "too_many_requests"} or exc.status == 429:
+            message = "Bạn đã gửi quá nhiều yêu cầu. Hãy chờ một lúc rồi thử lại." if vi else "Too many requests. Wait a while before trying again."
+            return ApiError(HTTPStatus.TOO_MANY_REQUESTS, message)
+        if code in {"invalid_token", "session_not_found", "otp_expired", "otp_expired_or_invalid"}:
+            message = "Liên kết đã hết hạn hoặc không còn hợp lệ. Hãy yêu cầu liên kết mới." if vi else "This link has expired or is no longer valid. Request a new link."
+            return ApiError(HTTPStatus.UNAUTHORIZED, message)
+        redirect_codes = {"redirect_not_allowed", "email_redirect_to_not_allowed", "invalid_redirect_url"}
+        if code in {"invalid_credentials", "invalid_grant", "user_not_found"} or (
+            exc.status in {400, 401, 403} and code not in redirect_codes
+        ):
+            message = "Email hoặc mật khẩu không chính xác." if vi else "Email or password is incorrect."
+            return ApiError(HTTPStatus.UNAUTHORIZED, message)
+        if code in {"email_exists", "user_already_exists"} or exc.status in {409, 422}:
+            message = "Email này đã có tài khoản." if vi else "This email already has an account."
+            return ApiError(HTTPStatus.CONFLICT, message)
+        if code in redirect_codes:
+            message = "Liên kết xác thực trên ứng dụng chưa được cấu hình. Hãy liên hệ hỗ trợ." if vi else "The app authentication link is not configured. Contact support."
+            return ApiError(HTTPStatus.SERVICE_UNAVAILABLE, message)
+        message = "Không kết nối được dịch vụ tài khoản. Hãy kiểm tra Internet rồi thử lại." if vi else "Could not reach the account service. Check your connection and try again."
+        return ApiError(HTTPStatus.SERVICE_UNAVAILABLE, message)
 
     def _handle(self, action) -> None:
         try:
@@ -544,15 +650,28 @@ class EveHandler(BaseHTTPRequestHandler):
         path = url.path.removeprefix("/api/v2/")
         if path == "speech/availability" and self.command == "GET":
             return HTTPStatus.OK, self._speech_availability(), None
-        max_size = {"parent/card": 280_000, "chat/turn": 390_000}.get(path, MAX_BODY_BYTES)
+        if path == "speech/status" and self.command == "GET":
+            return HTTPStatus.OK, self._speech_status(), None
+        max_size = {
+            "parent/card": 280_000,
+            "parent/topic": 280_000,
+            "parent/scenario-v41": 280_000,
+            "parent/content-studio": 280_000,
+            "parent/plan": 120_000,
+            "parent/lesson": 120_000,
+            "chat/turn": 390_000,
+            "event": 280_000,
+            "aac/suggestions": 280_000,
+            "aac/analyze": 280_000,
+        }.get(path, MAX_BODY_BYTES)
         body = self._read_json(max_size) if self.command == "POST" else {}
         user = self._user_for_token(self._token())
         protected = (
-            path in {"setup", "unlock", "mark", "branch", "sync", "account/login", "account/logout",
+            path in {"setup", "unlock", "mark", "plan/mark", "branch", "sync", "account/login", "account/logout",
                      "parent/connect", "parent/disconnect", "parent/erase", "profiles"}
             or path.startswith("parent/")
             or path.startswith("chat/")
-            or path in {"learning", "learning/review", "aac/suggestions"}
+            or path in {"learning", "learning/review", "lessons", "lessons/progress", "aac/suggestions"}
             or (path == "event" and body.get("kind") != "aac")
         )
         if protected and user is None:
@@ -568,6 +687,9 @@ class EveHandler(BaseHTTPRequestHandler):
                             connection, None, local_date(parse_qs(url.query).get("day", [None])[0])), None
                 if path == "event" and body.get("kind") == "aac":
                     return HTTPStatus.OK, {"recorded": False}, None
+                if path == "aac/analyze" and self.command == "POST":
+                    with self.database.connect() as connection:
+                        return HTTPStatus.OK, self.server.workspace._aac_analyze(connection, None, body), None
             profile, workspace = self._resolve_profile(user)
             if path == "profiles":
                 if self.command == "GET":
@@ -575,14 +697,30 @@ class EveHandler(BaseHTTPRequestHandler):
                 else:
                     payload = self.server.profiles.mutate(user, profile, workspace, body, self.headers.get("X-Eve-Parent"))
                 return HTTPStatus.OK, payload, None
-            if path == "parent/proposals" and self.command == "GET":
-                return HTTPStatus.OK, self.server.profiles.approved_proposals(
-                    user, profile, workspace, self.headers.get("X-Eve-Parent")), None
+            if path == "parent/proposals":
+                return HTTPStatus.GONE, {
+                    "error": "Chế độ Chuyên gia đã được gỡ bỏ từ EVE 4.2.2 (chỉ còn 2 vai trò: Trẻ em & Phụ huynh)."
+                }, None
+            if path == "parent/system" or (path == "parent/ai-demo" and self.command == "POST"):
+                token = self.headers.get("X-Eve-Parent")
+                with workspace.database.connect() as connection:
+                    workspace._parent(workspace._row(connection), token, int(time.time()))
+                result = self._parent_system(workspace, path, body)
+                with workspace.database.connect() as connection:
+                    workspace._parent(workspace._row(connection), token, int(time.time()))
+                return HTTPStatus.OK, result, None
+            if (path == "chat/turn" and self.command == "POST" and user
+                    and os.environ.get("EVE_QWEN_DEMO") == "1"
+                    and user["authProvider"] == "local" and user["email"].endswith("@example.test")):
+                return HTTPStatus.OK, workspace.chat.turn(body, qwen_demo=True), None
             dispatch = workspace.dispatch
             if path.startswith("chat/"):
                 dispatch = workspace.chat.dispatch
                 path = path.removeprefix("chat/")
-            payload = dispatch(self.command, path, parse_qs(url.query), body, self.headers.get("X-Eve-Parent"))
+            if path == "sync" and self.command == "POST" and user and user["authProvider"] == "supabase":
+                payload = workspace.sync(restore=True, initial_name=user["childName"])
+            else:
+                payload = dispatch(self.command, path, parse_qs(url.query), body, self.headers.get("X-Eve-Parent"))
             if path == "sync" and user and payload.get("status") == "archived":
                 self.server.profiles.forget_local(user, profile)
             if path == "state" and user:
@@ -592,6 +730,18 @@ class EveHandler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Không thể đọc hoặc lưu dữ liệu EVE lúc này.") from None
         return HTTPStatus.OK, payload, None
+
+    def _parent_system(self, workspace, path, body):
+        from . import adult_demo
+
+        if path == "parent/ai-demo":
+            return adult_demo.answer(workspace.account, body)
+        if self.command == "GET":
+            return {"runtime": "embedded" if getattr(self.server, "standalone", False) else "server",
+                    "sqlite": "ok", "supabaseConfigured": workspace.account.configured}
+        if body == {"action": "network"}:
+            return adult_demo.network_status(workspace.account)
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Chọn một phép kiểm tra.")
 
     def _get(self):
         path = urlparse(self.path).path
@@ -685,6 +835,80 @@ class EveHandler(BaseHTTPRequestHandler):
     def _post(self):
         path = urlparse(self.path).path
         body = self._read_json()
+        language = body.get("language", "vi")
+        if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
+            message = "Chọn ngôn ngữ được hỗ trợ." if language == "vi" else "Choose a supported language."
+            raise ApiError(HTTPStatus.BAD_REQUEST, message)
+        vi = language == "vi"
+        if path in {"/api/auth/recover", "/api/auth/resend-confirmation"}:
+            raw_email = body.get("email")
+            if not isinstance(raw_email, str) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", raw_email.strip()):
+                message = "Nhập địa chỉ email hợp lệ." if vi else "Enter a valid email address."
+                raise ApiError(HTTPStatus.BAD_REQUEST, message)
+            if not self.server.identity.configured:
+                message = "Dịch vụ tài khoản Cloud chưa được cấu hình." if vi else "Cloud account service is not configured."
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, message)
+            email = raw_email.strip().lower()
+            try:
+                if path == "/api/auth/recover":
+                    self.server.identity.recover(email)
+                else:
+                    self.server.identity.resend_confirmation(email)
+            except ScenarioServiceError as exc:
+                if exc.status == 429:
+                    raise self._external_auth_error(exc, language=language) from exc
+                if exc.status >= 500 or exc.code in {"redirect_not_allowed", "email_redirect_to_not_allowed", "invalid_redirect_url"}:
+                    raise self._external_auth_error(exc, language=language) from exc
+            message = ("Nếu địa chỉ này cần xác minh hoặc khôi phục, hướng dẫn sẽ được gửi qua email."
+                       if vi else "If this address needs confirmation or recovery, instructions will be sent by email.")
+            return HTTPStatus.OK, {"ok": True, "message": message}, None
+        if path == "/api/auth/callback/session":
+            if body.get("type") not in {"signup", "email"}:
+                message = "Liên kết email không hợp lệ." if vi else "Invalid email link."
+                raise ApiError(HTTPStatus.UNAUTHORIZED, message)
+            try:
+                session = self.server.identity.callback_session(
+                    body.get("accessToken"), body.get("refreshToken")
+                )
+                user = self._external_user(session, None)
+            except ScenarioServiceError as exc:
+                raise self._external_auth_error(exc, language=language) from exc
+            token = self._create_external_session(session, user)
+            return HTTPStatus.OK, {"user": user}, self._session_cookie(token)
+        if path == "/api/auth/recovery/session":
+            if body.get("type") != "recovery":
+                message = "Phiên khôi phục không hợp lệ." if vi else "Invalid recovery session."
+                raise ApiError(HTTPStatus.UNAUTHORIZED, message)
+            try:
+                session = self.server.identity.callback_session(
+                    body.get("accessToken"), body.get("refreshToken"), recovery=True
+                )
+                user = self._external_user(session, None)
+            except ScenarioServiceError as exc:
+                raise self._external_auth_error(exc, language=language) from exc
+            token = self._create_external_session(session, user)
+            return HTTPStatus.OK, {"user": user}, self._session_cookie(token)
+        if path == "/api/auth/recovery/password":
+            user = self._require_user()
+            session = self._identity_session(user)
+            if user["authProvider"] != "supabase" or not session.recovery:
+                message = "Cần mở liên kết khôi phục hợp lệ trước khi đổi mật khẩu." if vi else "Open a valid recovery link before changing your password."
+                raise ApiError(HTTPStatus.FORBIDDEN, message)
+            new_password = body.get("newPassword")
+            if not isinstance(new_password, str) or not 8 <= len(new_password) <= 200:
+                message = "Mật khẩu mới phải có từ 8 đến 200 ký tự." if vi else "The new password must be 8 to 200 characters."
+                raise ApiError(HTTPStatus.BAD_REQUEST, message)
+            try:
+                updated = self.server.identity.update_user(session, {"password": new_password})
+            except ScenarioServiceError as exc:
+                raise self._external_auth_error(exc, language=language) from exc
+            self.database.update_external_password(user["id"], new_password)
+            self.database.delete_session(self._token())
+            self.server.identity.detach()
+            if self.server.workspace.account.session and self.server.workspace.account.session.owner_id == user["externalId"]:
+                self.server.workspace.account.detach()
+            self.server.identity.remote_logout(session)
+            return HTTPStatus.OK, {"ok": True}, self._expired_cookie()
         if path == "/api/auth/register":
             name = _validate_text(body.get("name"), "name", 1, 80)
             email = _validate_text(body.get("email"), "email", 3, 254).lower()
@@ -694,6 +918,9 @@ class EveHandler(BaseHTTPRequestHandler):
             if not isinstance(password, str) or not 8 <= len(password) <= 200:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "password must be between 8 and 200 characters.")
             child_name = _validate_text(body.get("childName", "Bé"), "childName", 1, 40)
+            # EVE 5.2.0: whenever Supabase is configured (server *and* the embedded Android
+            # runtime) the account is created in Supabase Auth. A local-only account would be
+            # lost on reinstall, so it is never created silently while Cloud is configured.
             if self.server.identity.configured:
                 if self.database.has_local_account(email):
                     try:
@@ -704,16 +931,18 @@ class EveHandler(BaseHTTPRequestHandler):
                             "Email này đã có tài khoản local. Hãy dùng mật khẩu hiện tại để liên kết.",
                         ) from exc
                 try:
-                    session = self.server.identity.register(email, password, name, child_name)
-                    try:
-                        user = self._external_user(session, password, name, child_name)
-                    except ApiError:
-                        self.server.identity.remote_logout(session)
-                        raise
+                    session = self.server.identity.register(email, password, name, child_name, language)
                 except ScenarioServiceError as exc:
-                    raise self._external_auth_error(exc, registration=True) from exc
+                    raise self._external_auth_error(exc, registration=True, language=language) from exc
+                try:
+                    user = self._external_user(session, password, name, child_name)
+                except ApiError:
+                    self.server.identity.remote_logout(session)
+                    raise
                 token = self._create_external_session(session, user)
                 return HTTPStatus.CREATED, {"user": user}, self._session_cookie(token)
+            if getattr(self.server, "standalone", False):
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Chưa cấu hình kết nối tài khoản Cloud trên thiết bị.")
             user = self.database.create_user(name, email, password, child_name)
             token = self.database.create_session(user["id"])
             return HTTPStatus.CREATED, {"user": user}, self._session_cookie(token)
@@ -721,17 +950,20 @@ class EveHandler(BaseHTTPRequestHandler):
             email = _validate_text(body.get("email"), "email", 3, 254).lower()
             password = body.get("password")
             if not isinstance(password, str) or not 1 <= len(password) <= 200:
-                raise ApiError(HTTPStatus.BAD_REQUEST, "password must be between 1 and 200 characters.")
+                raise ApiError(HTTPStatus.BAD_REQUEST, "password must be between 8 and 200 characters.")
             if self.server.identity.configured:
                 try:
                     session = self.server.identity.login(email, password)
-                    try:
-                        user = self._external_user(session, password)
-                    except ApiError:
-                        self.server.identity.remote_logout(session)
-                        raise
                 except ScenarioServiceError as exc:
-                    raise self._external_auth_error(exc) from exc
+                    fallback = self._login_fallback(email, password, exc)
+                    if fallback is not None:
+                        return fallback
+                    raise self._external_auth_error(exc, language=language) from exc
+                try:
+                    user = self._external_user(session, password)
+                except ApiError:
+                    self.server.identity.remote_logout(session)
+                    raise
                 token = self._create_external_session(session, user)
                 return HTTPStatus.OK, {"user": user}, self._session_cookie(token)
             user = self.database.authenticate(email, password)
@@ -769,10 +1001,10 @@ class EveHandler(BaseHTTPRequestHandler):
             child_name = body.get("childName")
             try:
                 _, workspace = self._resolve_profile(user)
-                token = workspace.authorize_parent(pin, child_name)
+                grant = workspace.authorize_parent(pin, child_name)
             except WorkspaceError as exc:
                 raise ApiError(exc.status, str(exc)) from exc
-            return HTTPStatus.OK, {"token": token}, None
+            return HTTPStatus.OK, grant, None
         if path == "/api/auth/verify":
             user = self._require_user()
             password = body.get("password")
@@ -782,7 +1014,7 @@ class EveHandler(BaseHTTPRequestHandler):
                 try:
                     verified = self.server.identity.login(user["email"], password)
                 except ScenarioServiceError as exc:
-                    raise self._external_auth_error(exc) from exc
+                    raise self._external_auth_error(exc, language=language) from exc
                 if verified.owner_id != user["externalId"]:
                     self.server.identity.remote_logout(verified)
                     raise ApiError(HTTPStatus.UNAUTHORIZED, "Parent password is incorrect.")
@@ -808,8 +1040,9 @@ class EveHandler(BaseHTTPRequestHandler):
                     self.server.identity.update_user(
                         self._identity_session(user), {"password": new_password}
                     )
+                    self.database.update_external_password(user["id"], new_password)
                 except ScenarioServiceError as exc:
-                    raise self._external_auth_error(exc) from exc
+                    raise self._external_auth_error(exc, language=language) from exc
                 return HTTPStatus.OK, {"ok": True}, None
             self.database.authenticate(user["email"], current_password)
             salt = secrets.token_bytes(16)
@@ -902,6 +1135,22 @@ class EveHandler(BaseHTTPRequestHandler):
 
     def _speech_availability(self):
         return speech_availability()
+
+    def _speech_status(self):
+        vi_model = Path(os.getenv("EVE_PIPER_MODEL", str(ROOT / "backend" / "models" / "piper" / "vi_VN-vais1000-medium.onnx")))
+        en_model = Path(os.getenv("EVE_PIPER_MODEL_EN", str(ROOT / "backend" / "models" / "piper" / "en_US-ljspeech-medium.onnx")))
+        vi_ready = vi_model.is_file()
+        en_ready = en_model.is_file()
+        return {
+            "state": "READY" if (vi_ready or en_ready) else "UNINITIALIZED",
+            "loadedLanguage": "vi" if vi_ready else ("en" if en_ready else ""),
+            "warmupMs": 0,
+            "cacheSize": 0,
+            "error": "" if (vi_ready or en_ready) else "model_missing",
+            "viReady": vi_ready,
+            "enReady": en_ready,
+            "stt": self._speech_availability(),
+        }
 
     def _recognize_audio(self, audio, language):
         return transcribe_wav(audio, language)

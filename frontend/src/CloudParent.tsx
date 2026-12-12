@@ -5,17 +5,17 @@ import { Timeline } from "./ChatHistory";
 import content from "./content.json";
 import { DeviceAudio } from "./deviceAudio";
 import { type CloudCard, ownedPhoto, photoBucket, uploadCardPhoto } from "./cloudPhotos";
-import { SpecialistSharing, primaryProfile } from "./SpecialistSharing";
 import { type Activity, type ActivityKind, type Card, type DayCounts, type SavedTurn, type Settings, dayKey, defaults } from "./deviceApi";
 import "./device.css";
 
+const primaryProfile = "00000000-0000-0000-0000-000000000000";
 const root = String(import.meta.env.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
 const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "");
 export const ready = root.startsWith("https://") && !!key;
 const pageSize = 40;
 
 type CloudSession = { access_token: string; refresh_token: string; user?: { id?: string } };
-type CloudTab = "progress" | "cards" | "schedule" | "settings" | "history" | "sharing";
+type CloudTab = "progress" | "cards" | "schedule" | "settings" | "history";
 type CloudWorkspace = {
   child_name: string;
   settings: Settings;
@@ -34,7 +34,6 @@ const tabs: readonly [CloudTab, string][] = [
   ["schedule", "Quản lý lịch"],
   ["settings", "Cài đặt"],
   ["history", "Hội thoại"],
-  ["sharing", "Chuyên gia"],
 ];
 
 const emptyWorkspace: CloudWorkspace = {
@@ -473,8 +472,6 @@ export default function CloudParent() {
             ))}
           </nav>
           <div className="v2-panel">
-            {tab === "sharing" && account.current?.user?.id && <SpecialistSharing key={profileId}
-              profile={profileId} owner={account.current.user.id} request={requestWithSession} />}
             {tab === "progress" && <section>
               <h2>Tiến độ sử dụng từ xa</h2>
               <label>Khoảng thời gian

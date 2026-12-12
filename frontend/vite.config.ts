@@ -9,6 +9,7 @@ import { defineConfig } from "vite";
 const frontendRoot = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
+  base: "./",
   plugins: [react(), tailwindcss(), {
     name: "eve-pwa",
     apply: "build",

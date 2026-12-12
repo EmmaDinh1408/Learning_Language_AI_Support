@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({ options: {
-  "synthetic-avd": { type: "boolean" }, export: { type: "boolean" }, port: { type: "string", default: "9224" },
+  "synthetic-avd": { type: "boolean" }, port: { type: "string", default: "9224" },
 } });
 if (!values["synthetic-avd"] || !/^\d{1,5}$/.test(values.port)) throw new Error("Use the dedicated synthetic AVD.");
 const host = "127.0.0.1:" + values.port;
@@ -17,7 +17,7 @@ try {
     timer = setTimeout(() => reject(new Error("Parent workflow timed out.")), 120_000);
     socket.addEventListener("error", reject, { once: true });
     socket.addEventListener("open", () => socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: {
-      expression: `(${probe.toString()})(${Boolean(values.export)})`, awaitPromise: true, returnByValue: true, userGesture: true,
+      expression: `(${probe.toString()})()`, awaitPromise: true, returnByValue: true, userGesture: true,
     } })), { once: true });
     socket.addEventListener("message", ({ data }) => {
       const reply = JSON.parse(data);
@@ -33,7 +33,9 @@ try {
   socket.close();
 }
 
-async function probe(exportOnly) {
+async function probe() {
+  const { user } = await (await fetch("/api/auth/session")).json();
+  if (user?.email !== "eve-upgrade-37@example.test") throw new Error("Select the synthetic upgrade fixture.");
   const wait = async (query, label) => {
     for (let step = 0; step < 55; step++) {
       const result = query();
@@ -56,38 +58,40 @@ async function probe(exportOnly) {
     fill(await wait(() => document.querySelector('input[name="pin"]'), "PIN input"), "373737");
     await click("Mở khóa");
   }
-  await click("Tiến độ");
-  const report = await wait(() => [...document.querySelectorAll("a")].find((node) =>
-    node.textContent.trim() === "Xuất báo cáo CSV"), "CSV export");
-  const payload = report.getAttribute("href").split(/^(?:eve-report:|data:text\/csv;charset=utf-8;base64,)/)[1];
-  const csv = new TextDecoder().decode(Uint8Array.from(atob(payload), (character) => character.charCodeAt(0)));
-  if (!csv.includes("Hoạt động sử dụng EVE") || !csv.includes("Câu AAC") || !csv.includes("Ôn từ")) throw new Error("CSV invalid.");
-  if (exportOnly) {
-    report.click();
-    return { csv_requested: true };
-  }
+  await click("Tiến độ của trẻ");
+  await wait(() => document.querySelector(".eve-metric-grid"), "progress dashboard");
+  if (document.querySelector('a[href^="eve-report:"], a[download$=".csv"]') || text("Xuất báo cáo CSV")) throw new Error("CSV control still visible.");
 
-  await click("Kế hoạch tuần");
+  await click("Kế hoạch học tập");
+  await click("Lịch học");
+  await click("Kế hoạch mục tiêu tuần & Gợi ý đồng hành nâng cao");
   await click("Lưu bản nháp");
   await wait(() => text("Đã lưu bản nháp."), "week saved");
   await click("Duyệt cho trẻ");
   await wait(() => text("Kế hoạch đã hiện"), "week approved");
 
-  await click("Quản lý lịch");
+  const recurring = await wait(() => [...document.querySelectorAll(".eve-accordion-trigger")].find(node => node.textContent.includes("Thói quen lặp lại")), "daily routines");
+  if (recurring.getAttribute("aria-expanded") === "false") recurring.click();
   const existing = await wait(() => [...document.querySelectorAll("li")].find((entry) =>
     entry.textContent.includes("Lịch QA nâng cấp")), "previous version schedule");
   await click("Sửa", existing);
-  await click("Thêm bước");
-  const step = await wait(() => document.querySelector('fieldset fieldset input'), "new schedule step");
-  fill(step, "Chọn một thẻ AAC");
-  await click("Thêm bước");
-  const second = await wait(() => document.querySelectorAll('fieldset fieldset')[1]?.querySelector('input'), "second schedule step");
+  const stepFields = () => [...document.querySelectorAll("fieldset fieldset")];
+  if (stepFields().length > 2) throw new Error("Unexpected steps in synthetic schedule.");
+  while (stepFields().length < 2) {
+    const before = stepFields().length;
+    await click("Thêm bước");
+    await wait(() => stepFields().length > before, "step added");
+  }
+  const [firstField, secondField] = stepFields();
+  fill(firstField.querySelector("input"), "Chọn một thẻ AAC");
+  const second = secondField.querySelector("input");
   fill(second, "Xem hình trên thẻ");
-  await click("Đưa bước 2 lên");
-  await click("Lưu hoạt động");
-  await wait(() => !button("Lưu hoạt động"), "schedule saved");
+  await click("Lên", second.closest("fieldset"));
+  await click("Lưu", second.closest("form"));
+  await wait(() => !second.isConnected, "schedule saved");
 
-  await click("Soạn tình huống");
+  await click("Tình huống");
+  await click("Trình soạn tình huống 2 bước cũ (tương thích ngược)");
   (await wait(() => document.querySelector("details summary"), "scenario library")).click();
   await click("Dùng mẫu");
   await click("Lưu bản nháp");
@@ -103,9 +107,9 @@ async function probe(exportOnly) {
   await wait(() => text("Xem hình trên thẻ"), "first reordered child step");
   await click("Bước tiếp");
   await wait(() => text("Chọn một thẻ AAC"), "second reordered child step");
-  await click("Dừng xem");
+  await click("Đóng");
   await click("Nói chuyện");
   await click("Dùng thẻ AAC");
   await wait(() => document.querySelector(".v2-card-grid"), "AAC board");
-  return { csv_data: true, weekly_draft: true, parent_approval: true, schedule_steps: true, bilingual_scenario: true, voice_to_aac: true };
+  return { csv_control_absent: true, weekly_draft: true, parent_approval: true, schedule_steps: true, bilingual_scenario: true, voice_to_aac: true };
 }

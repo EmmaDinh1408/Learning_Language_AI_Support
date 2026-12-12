@@ -3,8 +3,8 @@ import { parseArgs } from "node:util";
 const { values } = parseArgs({ options: {
   "synthetic-avd": { type: "boolean" }, stage: { type: "string" }, port: { type: "string", default: "9224" },
 } });
-if (!values["synthetic-avd"] || !["seed", "verify", "voice", "profiles"].includes(values.stage) || !/^\d{1,5}$/.test(values.port)) {
-  throw new Error("Use --synthetic-avd and --stage seed|verify|voice|profiles on the dedicated loopback WebView.");
+if (!values["synthetic-avd"] || !["seed", "verify", "voice", "profiles", "practice"].includes(values.stage) || !/^\d{1,5}$/.test(values.port)) {
+  throw new Error("Use --synthetic-avd and --stage seed|verify|voice|profiles|practice on the dedicated loopback WebView.");
 }
 const host = "127.0.0.1:" + values.port;
 const pages = await (await fetch("http://" + host + "/json/list")).json();
@@ -36,6 +36,50 @@ try {
 } finally { socket.close(); }
 
 async function probe(stage) {
+  if (stage === "practice") {
+    const identity = await (await fetch("/api/auth/session")).json();
+    if (identity.user?.email !== "eve-upgrade-37@example.test") throw new Error("Select the synthetic upgrade fixture before the practice test.");
+    const wait = async (predicate, label) => {
+      for (let i = 0; i < 60; i++) {
+        const value = predicate();
+        if (value) return value;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      throw new Error("Practice screen did not expose " + label);
+    };
+    const button = (name) => [...document.querySelectorAll("button")].find(element =>
+      !element.disabled && (element.textContent.trim() === name || element.getAttribute("aria-label") === name));
+    const tap = async (name) => (await wait(() => button(name), name)).click();
+    const observations = [];
+    const original = document.documentElement.lang;
+    try {
+      for (const lang of ["vi", "en"]) {
+        const vi = lang === "vi";
+        await tap(vi ? "Tiếng Việt" : "English");
+        await tap(vi ? "Luyện nói" : "Practice");
+        for (const name of vi ? ["Từ vựng", "Mẫu câu"] : ["Vocabulary", "Sentence patterns"]) {
+          await tap(name);
+          const mic = await wait(() => button(vi ? "Bắt đầu nói" : "Start speaking"), "enabled microphone in " + name);
+          const box = mic.getBoundingClientRect();
+          if (box.height < 44 || box.width < 44) throw new Error("Small microphone target in " + name);
+          mic.click();
+          const stop = await wait(() => button(vi ? "Dừng và nghe kết quả" : "Stop and check"), "recording in " + name);
+          const recording = () => JSON.parse(window.EveAndroidBridge.getMicStatus(window.__EVE_ANDROID_TOKEN__)).recording === true;
+          await wait(recording, "native microphone active");
+          await new Promise(resolve => setTimeout(resolve, 700));
+          stop.click();
+          await wait(() => !recording(), "native microphone stopped");
+          await wait(() => button(vi ? "Bắt đầu nói" : "Start speaking"), "microphone ready to retry");
+          const status = [...document.querySelectorAll('[role="status"]')].map(node => node.textContent).join(" ");
+          if (!status.includes(vi ? "EVE chưa nghe rõ" : "EVE didn't hear clearly")) throw new Error("Expected feedback for silent synthetic input in " + name);
+          observations.push({ lang, tab: name, touchHeight: Math.round(box.height), recorded: true, silenceFeedback: true });
+        }
+      }
+    } finally {
+      await tap(original === "en" ? "English" : "Tiếng Việt");
+    }
+    return { stage, observations };
+  }
   if (stage === "voice") {
     const waitFor = async (predicate, label) => {
       for (let i = 0; i < 40; i++) {
@@ -76,29 +120,19 @@ async function probe(stage) {
     };
     try {
       (await waitFor(() => button("Nói chuyện"), "Nói chuyện")).click();
-      const makeDraft = async () => {
-        (await waitFor(() => button("Bắt đầu nói"), "Bắt đầu nói")).click();
-        const finish = await waitFor(() => button("Xem lại lời nói"), "Xem lại lời nói");
-        await new Promise((done) => setTimeout(done, 1100));
-        finish.click();
-        const input = await waitFor(() => {
-          const field = document.querySelector(".v2-chat-composer input");
-          return field?.value === "sau" && !field.disabled && field;
-        }, "STT draft");
-        if (sent.length) throw new Error("Unconfirmed words were sent.");
-        return input;
-      };
-      await makeDraft();
-      button("Bỏ bản thu").click();
-      if (sent.length) throw new Error("Discarded words were sent.");
-      const input = await makeDraft();
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(input, "Con cần nước");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      (await waitFor(() => button("Gửi"), "Gửi")).click();
-      await waitFor(() => sent.length === 1, "confirmed turn");
-      if (sent[0].text !== "Con cần nước" || sent[0].audio !== null) throw new Error("Corrected turn leaked old text or audio.");
-      return { confirmation: true, discarded_without_sending: true, corrected_text_only: true, microphone: "synthetic" };
+      if (document.querySelector(".v2-chat-composer input")) {
+        throw new Error("Text chatbot composer should not be rendered for 3+ children.");
+      }
+      (await waitFor(() => button("Bắt đầu nói"), "Bắt đầu nói")).click();
+      const finish = await waitFor(() => button("Gửi câu nói"), "Gửi câu nói");
+      await new Promise((done) => setTimeout(done, 1100));
+      finish.click();
+      await waitFor(() => sent.length === 1, "spoken voice turn");
+      if (!sent[0].audio || typeof sent[0].text !== "string" || !sent[0].text.trim()) {
+        throw new Error("VoiceBot did not send spoken audio and STT text.");
+      }
+      await waitFor(() => button("Nghe giọng của con"), "Nghe giọng của con");
+      return { voice_first: true, no_text_composer: true, audio_sent: true, microphone: "synthetic" };
     } finally {
       window.fetch = originalFetch;
       navigator.mediaDevices.getUserMedia = microphone;

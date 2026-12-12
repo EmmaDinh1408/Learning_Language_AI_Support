@@ -15,7 +15,18 @@ def speechAssets = file(providers.gradleProperty('eveSpeechAssets').getOrElse(ne
 def recognizers = ['vosk-model-small-vn-0.4', 'vosk-model-small-en-us-0.15']
 def voices = ['vits-piper-vi_VN-vais1000-medium', 'vits-piper-en_US-ljspeech-medium']
 def publicSetting = { String name ->
-    def value = providers.environmentVariable(name).getOrElse('')
+    def value = providers.environmentVariable(name).getOrElse('').trim()
+    if (value && name == 'EVE_SUPABASE_PUBLISHABLE_KEY' && !value.startsWith('sb_publishable_')) {
+        def parts = value.split('[.]')
+        boolean anon = false
+        if (parts.length == 3) {
+            try {
+                anon = new groovy.json.JsonSlurper()
+                    .parseText(new String(Base64.urlDecoder.decode(parts[1]), 'UTF-8')).role == 'anon'
+            } catch (Exception ignored) { }
+        }
+        if (!anon) throw new GradleException('Use a Supabase publishable key or legacy anon key for the APK.')
+    }
     groovy.json.JsonOutput.toJson(value)
 }
 
@@ -25,18 +36,28 @@ android {
     buildToolsVersion '36.0.0'
     defaultConfig {
         applicationId 'vn.eve.language'
-        minSdk 31
+        minSdk 24
         targetSdk 35
-        versionCode 9
-        versionName '4.0'
+        versionCode 22
+        versionName '5.2.0'
         buildConfigField 'boolean', 'ZIPFORMER_TRIAL', 'false'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         buildConfigField 'String', 'SUPABASE_URL', publicSetting('EVE_SUPABASE_URL')
         buildConfigField 'String', 'SUPABASE_KEY', publicSetting('EVE_SUPABASE_PUBLISHABLE_KEY')
     }
     buildFeatures { buildConfig true }
+    signingConfigs {
+        debug {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
     buildTypes {
-        debug { buildConfigField 'boolean', 'ZIPFORMER_TRIAL', zipformerTrial.toString() }
+        debug {
+            signingConfig signingConfigs.debug
+            buildConfigField 'boolean', 'ZIPFORMER_TRIAL', zipformerTrial.toString()
+        }
     }
     sourceSets {
         main {
@@ -49,7 +70,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     packagingOptions {
-        jniLibs { pickFirsts += ['**/libc++_shared.so'] }
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts += ['**/libc++_shared.so']
+        }
     }
 }
 
@@ -76,7 +100,7 @@ def copyPython = tasks.register('copyEvePython', Sync) {
     for (String pkg : ['backend', 'model']) {
         from(new File(parentDir, pkg)) {
             include '*.py', 'knowledge.json'
-            exclude 'test_*.py'
+            exclude 'test_*.py', 'benchmark_*.py'
             into pkg
         }
     }
@@ -137,6 +161,6 @@ tasks.configureEach { task ->
 }
 
 dependencies {
-    implementation 'com.alphacephei:vosk-android:0.3.47'
+    implementation 'com.alphacephei:vosk-android:0.3.75'
     implementation files(new File(speechAssets, 'sherpa-onnx.aar'))
 }

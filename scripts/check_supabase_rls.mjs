@@ -55,9 +55,76 @@ try {
   assert.equal(Number(photoBucket.file_size_limit), 200000);
   assert.deepEqual(photoBucket.allowed_mime_types, ["image/jpeg"]);
   await db.query("insert into auth.users(id) values ($1),($2)", [owner, other]);
+  // Neither owner nor other is manually pre-inserted into eve_adult_demo_accounts (unified auto-enrollment).
   await db.query("insert into public.eve_pilot_accounts(owner_id,enabled) values ($1,true)", [owner]);
   await db.exec("set role authenticated");
   await asUser(owner);
+  await assert.rejects(db.query("select public.eve_adult_demo_access($1,true)", [owner]), { code: "42501" });
+  await assert.rejects(db.query("select public.eve_voice_companion_access($1)", [owner]), { code: "42501" });
+  await assert.rejects(db.query("select public.eve_ai_reserve('gemini-4-hydrogen',4096)"), { code: "42501" });
+  await assert.rejects(db.query("select public.eve_child_ai_reserve('qwen/qwen3.8-27b',512)"), { code: "42501" });
+  await assert.rejects(db.query("select * from public.eve_ai_attempts"), { code: "42501" });
+  await assert.rejects(db.query("select * from public.eve_child_ai_attempts"), { code: "42501" });
+  // Authenticated parent can manage own consent, but not read/verify another account's consent.
+  assert.equal((await db.query("select public.eve_set_child_consent($1,true,'eve-5.1.1','groq','parent_pin') as granted", [null])).rows[0].granted, true);
+  assert.equal((await db.query("select granted from public.eve_child_consents")).rows.length, 1);
+  await db.query("select public.eve_set_child_consent($1,false,'eve-5.1.1','groq','parent_revoke')", [null]);
+  await assert.rejects(db.query("insert into public.eve_child_consents(owner_id,granted) values ($1,true)", [other]), { code: "42501" });
+  await assert.rejects(db.query("select public.eve_verify_child_consent($1,$2)", [owner, null]), { code: "42501" });
+  await db.exec("set role service_role");
+  assert.equal((await db.query("select public.eve_verify_child_consent($1,$2) as ok", [owner, null])).rows[0].ok, false);
+  await db.exec("set role authenticated");
+  await db.query("select public.eve_set_child_consent($1,true,'eve-5.1.1','groq','parent_pin')", [null]);
+  await db.exec("set role service_role");
+  assert.equal((await db.query("select public.eve_verify_child_consent($1,$2) as ok", [owner, null])).rows[0].ok, true);
+  assert.equal((await db.query("select public.eve_child_ai_reserve('gemini-3.5-flash-lite',512) as status")).rows[0].status, "disabled");
+  assert.equal((await db.query("select public.eve_child_ai_reserve('qwen/qwen3.8-27b',512) as status")).rows[0].status, "ok");
+  assert.equal((await db.query("select public.eve_child_ai_reserve('openai/gpt-oss-20b',512) as status")).rows[0].status, "ok");
+  await db.query("select public.eve_child_ai_record('qwen/qwen3.8-27b',429,30)");
+  assert.equal((await db.query("select public.eve_child_ai_reserve('qwen/qwen3.8-27b',512) as status")).rows[0].status, "circuit");
+  for (let i = 0; i < 6; i++) {
+    assert.equal((await db.query("select public.eve_voice_companion_access($1) as status", [owner])).rows[0].status, "ok");
+  }
+  assert.equal((await db.query("select public.eve_voice_companion_access($1) as status", [owner])).rows[0].status, "limit");
+  assert.equal((await db.query("select public.eve_voice_companion_access($1) as status", [other])).rows[0].status, "ok");
+  const reserve = "select public.eve_adult_demo_access($1,$2) as status";
+  // Brand-new account (other) auto-enrolls cleanly without manual DB entry, and still enforces cooldown/quota.
+  assert.equal((await db.query(reserve, [other, false])).rows[0].status, "ok");
+  assert.equal((await db.query(reserve, [other, true])).rows[0].status, "ok");
+  assert.equal((await db.query(reserve, [other, true])).rows[0].status, "limit");
+  assert.equal((await db.query(reserve, [owner, false])).rows[0].status, "ok");
+  assert.equal((await db.query(reserve, [owner, true])).rows[0].status, "ok");
+  assert.equal((await db.query(reserve, [owner, true])).rows[0].status, "limit");
+  const budget = "select public.eve_ai_reserve($1,4096) as status";
+  const hydrogen = "gemini-4-hydrogen", flash = "gemini-3.5-flash-lite";
+  const claim = "select public.eve_ai_claim($1,'vi:turn') as accepted";
+  assert.equal((await db.query(claim, [owner])).rows[0].accepted, true);
+  assert.equal((await db.query(claim, [owner])).rows[0].accepted, false);
+  assert.equal((await db.query(claim, [other])).rows[0].accepted, true);
+  assert.equal((await db.query(claim, [other])).rows[0].accepted, false);
+  // Explicit revocation (enabled=false) still denies access.
+  await db.exec("reset role");
+  await db.query("update public.eve_adult_demo_accounts set enabled=false where owner_id=$1", [other]);
+  await db.exec("set role service_role");
+  assert.equal((await db.query(reserve, [other, true])).rows[0].status, "denied");
+  assert.equal((await db.query(claim, [other])).rows[0].accepted, false);
+  await db.exec("reset role");
+  await db.query("update public.eve_adult_demo_accounts set enabled=true where owner_id=$1", [other]);
+  await db.exec("set role service_role");
+  for (let i = 0; i < 5; i++) assert.equal((await db.query(budget, [hydrogen])).rows[0].status, "ok");
+  assert.equal((await db.query(budget, [hydrogen])).rows[0].status, "model_limit");
+  assert.equal((await db.query(budget, [flash])).rows[0].status, "ok");
+  await db.query("select public.eve_ai_record($1,429,27)", [flash]);
+  assert.equal((await db.query(budget, [flash])).rows[0].status, "circuit");
+  await db.exec("reset role");
+  await db.query("update public.eve_ai_model_limits set tpm=4096,blocked_until='-infinity' where model=$1", [flash]);
+  await db.exec("set role service_role");
+  assert.equal((await db.query(budget, [flash])).rows[0].status, "model_limit");
+  await db.exec("reset role");
+  await db.query("update public.eve_ai_model_limits set tpm=250000,rpd=1 where model=$1", [flash]);
+  await db.exec("set role service_role");
+  assert.equal((await db.query(budget, [flash])).rows[0].status, "model_limit");
+  await db.exec("set role authenticated");
   const store = "insert into storage.objects(bucket_id,name) values ($1,$2)";
   const setCards = "update public.eve_device_workspace set cards=$1::jsonb";
   const revisions = async () => (await db.query("select revision from public.eve_pilot_revisions")).rows.map((row) => Number(row.revision));
@@ -137,34 +204,43 @@ try {
   await db.query("insert into public.eve_profile_turns(profile_id,id,session_id,created_at,changed_at,locale,child,eve,provider,audio)"
     + " values ($1,$2,$3,now(),now(),'vi','Synthetic text','Synthetic reply','local','UklGRg==')", [childA, first, second]);
 
+  // EVE 4.2.2 Milestone I: Specialist Mode completely revoked (2 roles only: Child & Parent)
   await asUser(other);
-  await db.query("select public.eve_join_as_specialist()");
+  await assert.rejects(db.query("select public.eve_join_as_specialist()"), { code: "42501" });
   await assert.rejects(db.query("select public.eve_shared_progress($1,$2)", [owner, childA]), { code: "42501" });
   await asUser(owner);
-  await db.query("select public.eve_manage_specialist($1,$2,true)", [childA, other]);
+  await assert.rejects(db.query("select public.eve_manage_specialist($1,$2,true)", [childA, other]), { code: "42501" });
   await asUser(other);
-  const shared = (await db.query("select * from public.eve_shared_progress($1,$2)", [owner, childA])).rows;
-  assert.equal(shared.length, 1);
-  assert.equal(Number(shared[0].total), 1);
-  assert.deepEqual(Object.keys(shared[0]).sort(), ["kind", "local_day", "total"]);
-  await assert.rejects(db.query("select public.eve_shared_progress($1,$2)", [owner, childB]), { code: "42501" });
   for (const table of ["eve_profile_workspace", "eve_profile_turns", "eve_profile_events", "eve_pilot_revisions"]) {
     assert.deepEqual((await db.query(`select * from public.${table}`)).rows, []);
   }
   assert.deepEqual((await db.query("select name from storage.objects where name=$1", [childPhoto])).rows, []);
-  await assert.rejects(db.query("select public.eve_manage_specialist($1,$2,true)", [childA, owner]), { code: "42501" });
-  await db.query("select public.eve_submit_proposal($1,$2,'week','Title','Synthetic content')", [owner, childA]);
-  const proposal = (await db.query("select id,status from public.eve_specialist_proposals")).rows[0];
-  assert.equal(proposal.status, "pending");
-  await assert.rejects(db.query("select public.eve_decide_proposal($1,true)", [proposal.id]), { code: "42501" });
-  await assert.rejects(db.query("update public.eve_specialist_proposals set status='approved'"), { code: "42501" });
   await asUser(owner);
-  await db.query("select public.eve_decide_proposal($1,true)", [proposal.id]);
-  assert.equal((await db.query("select status from public.eve_specialist_proposals where id=$1", [proposal.id])).rows[0].status, "approved");
-  await db.query("select public.eve_manage_specialist($1,$2,false)", [childA, other]);
+  const snapshot = JSON.stringify({ child_name: "V5 test", settings: {}, cards: [], schedule: [] });
+  const commit = "select public.eve_store_workspace_v5($1,$2,$3) as revision";
+  const before = (await db.query("select server_updated::text as stamp from public.eve_profile_workspace where profile_id=$1", [childB])).rows[0].stamp;
+  assert.ok((await db.query(commit, [childB, before, snapshot])).rows[0].revision);
+  assert.equal((await db.query(commit, [childB, before, snapshot])).rows[0].revision, null);
+  const review = `insert into public.eve_vocab_reviews
+      (owner_id,profile_id,locale,card_id,local_day,rating,interval_days,due_day,created_at)
+      values ($1,$2,'vi','apple','2026-12-06',$3,1,'2026-12-07',510)
+      on conflict(owner_id,profile_id,locale,card_id,local_day) do update set rating=excluded.rating`;
+  await db.query(review, [owner, childB, "remembered"]);
+  await db.query(review, [owner, childB, "again"]);
+  await db.query(review, [owner, childB, "remembered"]);
+  assert.deepEqual((await db.query("select rating from public.eve_vocab_reviews")).rows, [{ rating: "again" }]);
   await asUser(other);
-  await assert.rejects(db.query("select public.eve_shared_progress($1,$2)", [owner, childA]), { code: "42501" });
-  assert.deepEqual((await db.query("select id from public.eve_specialist_proposals")).rows, []);
+  assert.deepEqual((await db.query("select rating from public.eve_vocab_reviews")).rows, []);
+  await assert.rejects(db.query(review, [owner, childB, "again"]), { code: "42501" });
+  await asUser(owner);
+  await db.query("select public.eve_clear_profile_history($1,520)", [childB]);
+  await db.query(review, [owner, childB, "again"]);
+  assert.deepEqual((await db.query("select rating from public.eve_vocab_reviews")).rows, []);
+  await asUser(other);
+  await assert.rejects(db.query("select public.eve_manage_specialist($1,$2,true)", [childA, owner]), { code: "42501" });
+  await assert.rejects(db.query("select public.eve_submit_proposal($1,$2,'week','Title','Synthetic content')", [owner, childA]), { code: "42501" });
+  await assert.rejects(db.query("select * from public.eve_specialist_grants"), { code: "42501" });
+  await assert.rejects(db.query("select * from public.eve_specialist_proposals"), { code: "42501" });
   await asUser(owner);
   await db.query("select public.eve_archive_child_profile($1)", [childA]);
   await assert.rejects(db.query("select public.eve_put_child_profile($1,'Replayed')", [childA]), { code: "42501" });
@@ -181,7 +257,11 @@ try {
     idempotent_insert_and_erase: "pass", stale_reupload: "rejected",
     future_cutoff: "rejected", chat_wav_and_memories_erased: "pass",
     private_photo_and_legacy_card: "pass", pilot_revocation: "pass", private_revision_publication: "pass",
-    isolated_profiles_and_history: "pass", specialist_scope_review_revoke: "pass", archived_profile_no_replay: "pass",
+    isolated_profiles_and_history: "pass", specialist_mode_revoked: "pass", archived_profile_no_replay: "pass",
+    adult_demo_quota_and_privilege: "pass",
+    v5_workspace_cas_and_review_tombstone: "pass",
+    ai_shared_model_budget_and_request_lease: "pass",
+    child_consent_and_groq_quota: "pass",
   }));
 } finally {
   await db.close();

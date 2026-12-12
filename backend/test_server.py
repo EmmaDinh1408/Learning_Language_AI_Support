@@ -393,6 +393,21 @@ class ApiTests(unittest.TestCase):
         })[0], 200)
         self.assertEqual(self.request("/api/auth/verify", {"password": "new-safe-password-456"})[0], 200)
 
+    def test_mobile_auth_emails_send_the_same_android_redirect_to_supabase(self):
+        identity = self.server.identity
+        callback = "vn.eve.language://auth/callback"
+        encoded = "?redirect_to=vn.eve.language%3A%2F%2Fauth%2Fcallback"
+        with patch.object(identity, "redirect_url", callback), patch.object(identity, "_post", return_value={}) as send:
+            with self.assertRaises(ScenarioServiceError) as pending:
+                identity.register("parent@example.test", "test-only-password", "Parent", "Child")
+            self.assertEqual(pending.exception.code, "email_confirmation_required")
+            identity.resend_confirmation("parent@example.test")
+            identity.recover("parent@example.test")
+        self.assertEqual(
+            [call.args[0] for call in send.call_args_list],
+            ["/auth/v1/signup" + encoded, "/auth/v1/resend" + encoded, "/auth/v1/recover" + encoded],
+        )
+
     def test_password_recovery_requires_valid_session_and_hides_account_existence(self):
         identity = self.server.identity
         unknown_email = f"{uuid.uuid4().hex}@example.test"

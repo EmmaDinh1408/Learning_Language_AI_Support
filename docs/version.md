@@ -11,6 +11,10 @@ Ngày 12/12/2026. APK Android ký bằng chứng thư của EVE tại `android/a
 - Python 122/122, Auth 23/23 ở baseline, Edge 22/22, PGlite 16 migration, kiểm thử audio, TypeScript và Vite đạt. AVD giữ dữ liệu mẫu khi cài đè 4.2.2 (20). Playback ngoại tuyến đạt 167/167 thẻ mỗi ngôn ngữ, phát cả câu và phát lại. Micro native đạt bốn ca ghi âm và xử lý im lặng.
 - Supabase Hybrid có trong gói. APK đăng nhập được bằng tài khoản tổng hợp đã xác minh và Cloud Sync báo `synced`. Production có Site URL localhost và allowlist redirect rỗng. Email thật, đồng bộ hai thiết bị, khôi phục sau cài lại, Live Gemini và nghiệm thu OPPO còn chờ. Không có migration hoặc deployment mới.
 
+### Theo dõi Auth sau khi cập nhật Dashboard
+
+Production đã xác minh `vn.eve.language://auth/callback` có trong Redirect URLs. Supabase chấp nhận một yêu cầu khôi phục mật khẩu cho tài khoản thử với callback này (HTTP 200). APK 23 xử lý đúng deep link hết hạn giả lập trên AVD. Bộ Auth 24/24 có ca mới xác minh signup, resend và recover gửi cùng callback. Luồng đọc thư rồi đặt lại và đổi mật khẩu thật còn chờ. Site URL vẫn là localhost và SMTP mặc định giới hạn người nhận. Các thay đổi trong đợt theo dõi chỉ thêm kiểm thử và tài liệu. APK 23 vẫn là bản Mobile Hybrid hiện hành.
+
 ## Checkpoint bổ sung EVE 5.2.0 — 2026-12-12
 
 - Source mobile auth hiện chuyển redirect xác minh/resend/recovery sang `vn.eve.language://auth/callback`; backend xác minh callback session, bảo vệ reset bằng recovery session và đồng bộ verifier offline sau đổi/đặt lại mật khẩu. Forgot/reset/change password có chuỗi VIE/EN.

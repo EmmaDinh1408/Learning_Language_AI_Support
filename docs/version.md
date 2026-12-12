@@ -2,6 +2,14 @@
 
 Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư mục làm việc hiện tại, kể cả thay đổi chưa commit. Tài liệu đối chiếu là `EVE_Bao_cao_BTL_Hoan_chinh.docx`. Mã FR, UC và NFR bên dưới theo bản Word. Chương 7 của báo cáo ghi nhận kết quả prototype trình duyệt và để ngỏ nghiệm thu Android trên APK.
 
+## EVE 5.2.0 · Vietnamese TTS/AAC và learning parity · source-only sau RC 24
+
+- Android VIE trước đây không truyền inference parameters của Piper config; đã căn chỉnh noise scale `0.5`, noise width `0.333`, length scale `1.0` riêng cho VIE và chuẩn hóa đầu vào NFC. Đây là mismatch cấu hình đã sửa, chưa phải bằng chứng âm “th” đã hết hoặc chất lượng phát âm đạt.
+- 77 WAV nghiệm thu (12 baseline, 65 sau thay đổi) trong `docs/testing/vietnamese-tts/`; định dạng kỹ thuật PASS, mọi nghe kiểm chứng **HUMAN_LISTENING_PENDING**. Full AAC playback hiện tại **BLOCKED** bởi account guard; không xóa dữ liệu hay đổi tài khoản AVD.
+- 71 Python tests, TypeScript/Vite, Kotlin compile và debug APK build PASS. Static clip audit 50/50 default IDs mỗi ngôn ngữ; không tuyên bố đã playback toàn bộ catalog hoặc nghiệm thu phát âm.
+- Không có hồi quy học tập được tái hiện trong automated tests; UI learning flows, microphone vật lý, Vosk với giọng thật và OPPO **NOT TESTED/BLOCKED**. Chi tiết ma trận, sample hashes và handover: [Vietnamese TTS/AAC audit](Draft.md#eve-vietnamese-tts-aac-learning-parity).
+- APK chính thức RC24 giữ nguyên SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`; APK debug nội bộ được giữ ngoài repository. Không đổi versionCode. Commit code/assets: `a2e72fb` (local); commit tài liệu theo sau.
+
 ## EVE 5.2.0 · Kiểm toán AI sau RC 24 · chưa đóng gói APK
 
 Ngày 13/12/2026, Claude Code tiếp quản từ commit `0bf6d7d`. APK 24 giữ nguyên, chưa có `versionCode` 25.

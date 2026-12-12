@@ -17,6 +17,7 @@
 7. [Sơ đồ Trình tự & Máy trạng thái (Sequence & State Diagrams)](#7-sơ-đồ-trình-tự--máy-trạng-thái-sequence--state-diagrams)
 8. [Chi tiết Kỹ thuật, Bảo mật, API & Kiểm thử (Technical Details)](#8-chi-tiết-kỹ-thuật-bảo-mật-api--kiểm-thử-technical-details)
 9. [Kế hoạch & Hạng mục Dự kiến Phát triển (Roadmap)](#9-kế-hoạch--hạng-mục-dự-kiến-phát-triển-roadmap)
+10. [Checkpoint TTS tiếng Việt, AAC & Learning Parity sau RC 24](#eve-vietnamese-tts-aac-learning-parity)
 
 ---
 
@@ -4669,6 +4670,92 @@ Mốc nâng cấp được kiểm tra là APK 4.2.2 (20). HEAD và cây làm vi�
 
 Các thay đổi tập trung ở backend/server.py, workspace.py, workspace_sync.py và content_studio.py, model/offline_companion.py, Android Gradle và cầu nối native, cùng các màn hình DeviceApp, DeviceParent, ContentStudio, ChildActivities và VocabularyReview. Các bài test backend, model và script kiểm tra APK/AVD ghi nhận dữ liệu tổng hợp. Đã bỏ đường tạo học liệu ngoại tuyến và xuất CSV. Các bản học liệu đã lưu tiếp tục thuộc workspace.
 
+<a id="eve-vietnamese-tts-aac-learning-parity"></a>
+
+## EVE 5.2.0 — Kiểm toán TTS tiếng Việt, AAC và parity học tập sau RC 24
+
+> **Phạm vi:** Chỉ thay đổi cấu hình TTS Android dùng chung và chuẩn hóa văn bản đầu vào. Không chỉnh Gemini, AI Router, Supabase, Child Safety, Auth, Cloud Sync, model tiếng Anh hoặc APK RC 24. Kết quả phát âm thực tế vẫn **HUMAN_LISTENING_PENDING**.
+
+### 1. Vietnamese TTS root cause và đường âm thanh
+
+| Chặng | Kết quả | Trạng thái |
+|---|---|---|
+| Văn bản thẻ → ngôn ngữ → đầu vào TTS | `OfflineSpeech.speak()` trim và chuẩn hóa NFC trước cache/synthesis; dấu tiếng Việt được giữ nguyên. Không có bằng chứng text mapping sai ở bốn ví dụ báo cáo. | **PASS (source)** |
+| Locale / phonemizer | Metadata Piper tiếng Việt khai báo locale/voice `vi`, phoneme type `espeak`; phonemizer được kiểm tra không tạo âm tiết đầu `th` trong bốn câu người dùng nêu. | **PASS (các mẫu đã kiểm tra), NOT PROVEN cho toàn bộ catalog** |
+| Phoneme ID map | So sánh 200 text instances (194 unique) với Android token map: không có token được dùng bị thiếu hoặc ID không khớp. Đây không phải kiểm chứng giọng nói đầu ra. | **PASS (static/token audit)** |
+| Model / config | Model Android được xác nhận là Piper `vi_VN-vais1000-medium`, eSpeak `vi`, mono 22050 Hz, một speaker. JSON cùng tên khai báo noise scale `0.5`, noise width `0.333`, length scale `1.0`. ONNX Android và PC khác checksum nên chưa xác nhận cùng một artifact byte-for-byte. | **PARTIAL** |
+| Inference Android | Trước sửa, Android không truyền tham số VIE nên Sherpa dùng defaults (`0.667`, `0.8`); sau sửa VIE dùng `0.5`, `0.333`, `1.0`. EN giữ các giá trị tương đương defaults (`0.667`, `0.8`, `1.0`). Đây là sai khác cấu hình đã xác minh, nhưng chưa chứng minh là nguyên nhân âm “th” hoặc cải thiện phát âm. | **FIXED (config mismatch); audible cause UNVERIFIED** |
+| Audio output / playback | 77 WAV mẫu đều mono PCM16, 22050 Hz; không thấy sample full-scale. Đây là WAV synthesis trả về từ Android API, không phải thu âm loa. Không xác định được méo/cắt tiếng tại loa hoặc chuỗi phát trên điện thoại. | **TECHNICAL_AUDIO_PASS (samples only); speaker playback NOT TESTED** |
+| Cache / clip mapping | Cache TTS Android là in-memory, giới hạn 120 mục, khóa theo language và NFC text; không thấy persistent stale cache. Static audit clip: 50/50 default card IDs mỗi ngôn ngữ, 73 clip entries/ngôn ngữ, boundaries hợp lệ; clip chỉ được dùng nếu label trùng text built-in. | **PASS (static mapping/ranges only)** |
+
+**Kết luận root cause:** Đã tìm thấy và sửa mismatch tham số inference VIE, đồng thời thêm NFC trước cache/synthesis. Chưa xác định được nguồn âm “th” theo cảm nhận: các đầu vào, eSpeak locale và token mapping đã kiểm tra không tái hiện việc chèn `th`; chưa có nghe kiểm chứng trên loa hoặc so sánh acoustic bởi người nghe. Không có căn cứ kết luận Piper model đủ tốt hay cần thay model. Không thay model, phoneme map, tốc độ hoặc audio assets chính thức.
+
+### 2. Vietnamese Speech Quality Benchmark và audio nghiệm thu
+
+Audio mẫu trước/sau nằm trong [`docs/testing/vietnamese-tts/`](testing/vietnamese-tts/). Có 12 WAV baseline (`before-android-defaults/`) và 65 WAV sau cấu hình mới (`after-android-config/`, `consonants/`, `vowels/`, `sentences/`, `tabs/`), bao gồm ví dụ báo cáo, sáu thanh điệu, nhóm phụ âm/nguyên âm, câu ngắn, tên tab VIE/EN và English control. Tạo/thu lại mẫu bằng [`scripts/capture_android_tts.mjs`](../scripts/capture_android_tts.mjs); các tệp này là audio tổng hợp thô.
+
+Trạng thái nghiệm thu tách biệt:
+
+| Tiêu chí | Kết quả |
+|---|---|
+| `PLAYBACK_PASS` | 167/167 VIE và 167/167 EN là kết quả playback lịch sử trên RC 23; không phải kết quả nghiệm thu phát âm hiện tại. |
+| `TEXT_MAPPING_PASS` | 50/50 default clip IDs mỗi ngôn ngữ được ánh xạ tĩnh và kiểm tra ranh giới; toàn bộ AAC runtime playback hiện tại chưa chạy được. |
+| `TECHNICAL_AUDIO_PASS` | 77 mẫu có định dạng WAV hợp lệ; mono PCM16/22050 Hz, không phát hiện sample full-scale. |
+| `AUTOMATED_PRONUNCIATION_CHECK_PASS` | **NOT TESTED** — không dùng kết quả STT làm xác nhận phát âm. |
+| `HUMAN_LISTENING_PASS` | **0** — chưa có người nghe nghiệm thu. |
+| `HUMAN_LISTENING_PENDING` | **77 WAV mẫu**; cần nghe trên thiết bị/loa thực tế. |
+
+Không có thẻ nào có lỗi phát âm, thanh điệu hoặc phụ âm thừa được **xác minh bằng nghe**: số lượng xác minh là 0 vì chưa thực hiện nghe, không có nghĩa là đã chứng minh không còn lỗi. Không có thẻ nào được xác nhận đã sửa. Ảnh hưởng chất lượng EN chưa thể đánh giá bằng tai; cấu hình EN không chủ ý thay đổi.
+
+SHA-256 các cặp mẫu ưu tiên (đầy đủ; cùng tên file ở thư mục before/after):
+
+| Nội dung | Before SHA-256 | After SHA-256 |
+|---|---|---|
+| `Lịch hôm nay` | `3B430B43660249F4CDE56624F00AFD7864C57AA921264D41A33A8C6A6B46AB38` | `2F7CC62216F02421AD05BC04F892E67971AA581F0EE6D950E70197C7DC6CA323` |
+| `Ngày mai` | `7B9FCA64ACE12F604DBFE8C772AC3F031B95BC443E44C31242287FAAE2E6BEF9` | `F187F5DD0D180CAD8AD966D086083C37455345887A2469F125A95222215D5CD7` |
+| `Nói chuyện` | `107EAB6BA7F192BF9D5A81E4E8E5117E126806D7B2750AD20B51DD1FE656FF6A` | `0C4A801C1CFE3244C49EB82E668A533F3FE480508C2664C17AFA28FC6676E365` |
+| `Luyện nói` | `2C67F772CFBD701BEEC38018EA7D1B5A3B15CD071EE11EE674FD7D58D5576DEB` | `591F10265D83923A74045A5DA5DF29CF1FB1A4910AD8A01A1F7C63D5E9BFD332` |
+| `Ma` (ngang) | `9E9615225ACE913EAED30610B56BA073732C536A408270C65B3F55CDA586543C` | `009895A5A015A4E7231F8B6661B9A5FC1D91560F7ECF030091E2D8D1B7058C40` |
+| `Mà` (huyền) | `56CF859983972D81ECD97BEC7FB386D943C56BF5EEC1AEFD541F2BA842AF5E97` | `399DDAD96BA34E03A10F83487A06BD9879E7E31BE836A370A0C16FA4DDDA78F6` |
+| `Má` (sắc) | `719D87F663AA134D90B50028FAEB9B70C9A0D20B02CD3A904F374D546A983E70` | `473AA7EAAB72D94951119A791B8600386B446CFD2E248A65FEE6842593126BDC` |
+| `Mả` (hỏi) | `6A711A5DD0F66C46C0CEFCF87A95AE3ED7C297F85780D2E5BC4280F8B48B1F01` | `0847D0F0A5939F6EDE7684D97F5FB9584222C13B008EB4316AF298ECDD777C72` |
+| `Mã` (ngã) | `2BD2E3903DA931F8C2F7210837A9166E3051858208603E3528B779553B352AEF` | `420B0CD18181111297A147AFC91152AB426E3B425A6E2C7D10909370D0769374` |
+| `Mạ` (nặng) | `7420404BC0F9032EA2390B7916156B3D3E269055D674CBF2D19CCE234627C87D` | `1A45ACC17A6A3BF0062E5E77C47E892DC7313099D8EDACDB9AF4A3B0236742EC` |
+
+### 3. AAC audio regression matrix
+
+| Hạng mục | Kết quả kiểm tra hiện tại | Trạng thái |
+|---|---|---|
+| Catalog source | 166 mục song ngữ không dấu câu (50 default + 116 core), 5 dấu câu và 11 essential phrases theo nguồn hiện có. Báo cáo 167/167 trước đây là playback completion lịch sử, không xác nhận số lượng inventory hoặc chất lượng hiện tại. | **STATIC INVENTORY; current AVD inventory NOT TESTED** |
+| VIE/EN card audio playback và replay | Script `scripts/check_android_aac.mjs` dừng ở guard an toàn do AVD đang đăng nhập tài khoản không dành cho kiểm thử; không đăng xuất, clear data hay thay đổi tài khoản. | **BLOCKED / NOT TESTED** |
+| Card ID, default clip mapping, WAV range | 50/50 default IDs mỗi ngôn ngữ khớp; 73 offsets/ngôn ngữ nằm trong WAV 22050 Hz mono PCM16 và không vượt sample count. | **PASS (static)** |
+| Runtime TTS language/cache mapping | Cache phân biệt language và text NFC; EN giữ defaults. Chưa chạy toàn bộ thẻ core trên giao diện. | **PARTIAL** |
+| Số lỗi mapping/audio sai/phát âm sai được xác minh | 0 lỗi mapping trong 50 default IDs đã đối chiếu; số lỗi phát âm được xác minh = 0 do chưa nghe. Không suy diễn thành 0 lỗi trong toàn bộ catalog. | **PARTIAL; HUMAN_REVIEW_PENDING** |
+
+### 4. Learning Feature Parity Matrix
+
+| Chức năng | Phiên bản cũ | Phiên bản hiện tại | Lỗi hồi quy | Bằng chứng | Sửa đổi | Kết quả |
+|---|---|---|---|---|---|---|
+| AAC bilingual vocabulary | 4.2.2 checkpoint ghi nhận 50 default + core catalog và ngoại tuyến | 166 mục song ngữ không dấu câu theo source; default clip index tĩnh hợp lệ | Chưa xác minh | `backend.test_eve_421` kiểm tra catalog/ID BE-FE; clip audit 50/50 | Không | **PRESERVED (source/tests); UI playback UNVERIFIED** |
+| Từ vựng và mẫu câu | 4.2.2 có persistent learning sessions, `vocabulary` và `sentence_patterns` | API vẫn lưu trạng thái; duplicate completion idempotent và session tồn tại sau restart | Chưa xác minh | `backend.test_eve_422::test_persistent_learning_sessions_survive_restart_when_history_on`; `test_privacy_boundary_history_off_keeps_active_tab_progress_without_analytics` | Không | **PRESERVED (backend tests); TTS/UI UNVERIFIED** |
+| Bài học ngày, tiến độ và lộ trình | 4.2.1/4.2.2 checkpoint có daily lessons, resume và bảo toàn bài đã hoàn thành khi cập nhật lộ trình | Backend giữ tiến độ/ngày và cô lập profile | Chưa xác minh | `backend.test_eve_421`, `backend.test_eve_422`, `backend.test_workspace` đều nằm trong 71 tests PASS | Không | **PRESERVED (automated); navigation/audio UNVERIFIED** |
+| Microphone, Vosk/STT và phản hồi luyện nói | Checkpoint 4.2.1 ghi nhận native permission/recording fixes; thiết bị thật khi đó vẫn chờ | Endpoint speech cục bộ và validation được test; không có module `backend.test_speech_recognition` trong repo | Chưa xác minh; chưa thu giọng thật | `backend.test_server` speech endpoint/privacy tests PASS; `docs/testing/EVE-Microphone-Acceptance.md` còn yêu cầu máy thật | Không | **PARTIAL; physical mic, Vosk quality, OPPO BLOCKED** |
+| TTS trong từ vựng, mẫu câu, hướng dẫn, phản hồi và tab | Tài liệu 4.2.x mô tả các màn và luồng âm thanh | Cấu hình/norm dùng chung của Android được cập nhật; chưa xác nhận mọi UI caller bằng lượt phát đầu-cuối | Chưa xác minh | Compile/build Android PASS; AVD playback regression guard chặn | Sửa cấu hình VIE và NFC dùng chung | **PARTIAL; human/device acceptance pending** |
+| Học liệu do phụ huynh tạo | 4.2.2 có Content Studio và xuất bản học liệu | Mã/test hiện có; không chạy quy trình UI tài khoản trong audit AAC này | Chưa xác minh | Bằng chứng ở test/API hiện có; không có E2E UI trong lượt này | Không | **UNVERIFIED** |
+| Điều hướng, ảnh, VIE/EN UI và phản hồi đúng/sai | Được mô tả trong các checkpoint cũ | Không chạy toàn bộ UI learning flows trên AVD | Chưa xác minh | Test API không thay thế nghiệm thu UI/device | Không | **UNVERIFIED** |
+| Khôi phục chức năng học | — | Không tìm thấy lỗi hồi quy đã được tái hiện trong các test hiện có | Không có lỗi được xác minh để phục hồi | 71 tests Python liên quan đều PASS; không có kiểm thử E2E đầy đủ | Không có chức năng nào được khôi phục trong đợt này | **NO CONFIRMED REGRESSION; parity incomplete** |
+
+### 5. Kiểm thử, giới hạn và bàn giao
+
+- **PASS:** 71 Python tests qua `backend.test_eve_422`, `backend.test_eve_421`, `backend.test_workspace`, `backend.test_server`; TypeScript check, Vite production build, `:app:compileDebugKotlin`, `:app:assembleDebug`; cài đặt APK nội bộ lên AVD không clear app data.
+- **BLOCKED:** Toàn bộ 167-style AAC playback run hiện tại dừng ở account safety guard; không thao tác trên tài khoản người dùng. Không có nghe loa thật hoặc nghiệm thu OPPO.
+- Một lệnh thử `backend.test_speech_recognition` trả import error vì không có module đó trong repo; đây không phải lỗi assertion. Các test speech endpoint khả dụng trong `backend.test_server` đã chạy trong bộ 71 tests PASS.
+- Inventory hiện tại theo source là 166 mục thường song ngữ, không phải tuyên bố đã phát hết 166/167. Kết quả 167/167 cũ chỉ là playback completion lịch sử.
+- APK chính thức RC24 được giữ nguyên, SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`. APK debug nội bộ để thử trên AVD: `C:\Users\PHONG KH-TC\.copilot\session-state\b6aa04d5-99d5-40d3-9812-91d89d751238\files\eve-tts-validation\eve-tts-config-test.apk` (SHA-256 `B461A5AA8A0D4A248CF6E65B8C09DC926CBF9C77E31B8D4D8CF1C2163F8337A0`); không phải APK phát hành.
+- **Files của đợt này:** `android/app/src/main/java/vn/eve/language/OfflineSpeech.kt`, `scripts/capture_android_tts.mjs`, `docs/testing/vietnamese-tts/*.wav`, README/version/Draft. Không có public API/response schema thay đổi; không sửa Gemini, AI Router, Parent AI, Supabase, safety, Auth hoặc sync.
+- **Handover:** Người nghe cần nghe các cặp before/after trong bảng checksum, sáu âm `Ma/Mà/Má/Mả/Mã/Mạ`, nhóm phụ âm/nguyên âm/câu/tab và English control. Ghi riêng đúng/sai nội dung, phụ âm thừa, thanh điệu, rõ tiếng và biến dạng; sau đó kiểm thử full AAC, replay, ghép câu và microphone trên OPPO. Chỉ sau nghe mới cập nhật `HUMAN_LISTENING_PASS` và quyết định có cần đánh giá model khác hay không.
+- **Commit code/assets:** `a2e72fb` (cục bộ); commit tài liệu theo sau. Không push và không thay versionCode.
+
 Remote đã ghi nhận 15 migration đến 20261210060000. Migration 20261210070000 chứa lệnh xóa dữ liệu nên chưa áp dụng trong đợt này. Các tài liệu gốc đã được sao chép vào 53 mục phía trên. Những liên kết cũ và bản làm việc gốc đang được giữ để đối chiếu.
 
 ### Kịch bản nghiệm thu trên điện thoại cá nhân
@@ -4906,4 +4993,11 @@ Mức bằng chứng cao nhất đạt được ghi ở cột Final Status: L1 m
 - **Blocker:** chính sách Gemini dưới 18 tuổi, không có phiên Cloud đã xác minh, không có thiết bị vật lý, chưa có Supabase CLI hoặc token, SMTP riêng chưa cấu hình, Site URL còn `http://localhost:3000`.
 - **Next action:** chủ dự án quyết định phương án Gemini cho VoiceBot trẻ em. Sau đó build RC 25 (nếu giữ các sửa nhãn), cài thử trên OPPO và chạy kịch bản kiểm tra Online → Offline → Online.
 
+## Checkpoint mới nhất — Vietnamese TTS/AAC và Learning Parity sau RC 24
+
+- Đã sửa mismatch tham số Piper VIE và chuẩn hóa NFC. Đây là lỗi cấu hình đã xác minh, **chưa chứng minh** là nguyên nhân tiếng “th” hoặc khẳng định chất lượng phát âm đã đạt.
+- 77 WAV before/after có checksum cho các mẫu ưu tiên ở [ma trận benchmark](#eve-vietnamese-tts-aac-learning-parity); toàn bộ **HUMAN_LISTENING_PENDING**. AAC full playback hiện **BLOCKED** bởi account guard; không xóa dữ liệu hoặc đổi tài khoản AVD.
+- Static clip mapping 50/50 default IDs mỗi ngôn ngữ và 71 Python tests **PASS**. Không có lỗi phát âm được xác minh bằng người nghe; không có hồi quy học tập được tái hiện trong test, nhưng UI, mic thật và OPPO còn **NOT TESTED/BLOCKED**.
+- Giữ nguyên APK chính thức RC24. Không thay model, không sửa AI Online, không tăng versionCode; chi tiết findings, parity matrix, hashes, sample path và handover nằm trong [báo cáo TTS/AAC](#eve-vietnamese-tts-aac-learning-parity).
+- Commit code/assets `a2e72fb`; commit tài liệu theo sau. Không push.
 

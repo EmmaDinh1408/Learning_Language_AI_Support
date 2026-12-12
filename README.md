@@ -4,7 +4,7 @@ EVE giúp trẻ bày tỏ nhu cầu qua bảng thẻ AAC, luyện nói theo mẫ
 
 ## Phiên bản
 
-**EVE 5.2.0 (versionCode 23)** là Mobile Hybrid Release Candidate cho Android, application ID `vn.eve.language`. APK ở `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.650 byte, SHA-256 `C36D295BA2221AAAA6E86B767CC7DA2EBD5F4A03F77CB535C001504B8B813BC6`. APK tích hợp cấu hình Cloud của dự án Eve Healthy và dùng chứng thư EVE đã xác minh. Bản 22 được sao lưu trước khi xuất bản 23.
+**EVE 5.2.0 (versionCode 24)** là Mobile Hybrid Release Candidate cho Android, application ID `vn.eve.language`. APK mới tại `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.643 byte, SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`. Build từ source lúc 23:48:27 ngày 12/12/2026 (UTC+7). APK tích hợp Supabase Eve Healthy và dùng cùng chứng thư với APK 22 và 23. Bản 23 được sao lưu trước build.
 
 ## Sử dụng
 
@@ -25,6 +25,6 @@ Môi trường build Windows dùng Node.js, JDK 17, Gradle 8.14.4, SDK Android 3
 
 ## Trạng thái nghiệm thu
 
-APK 23 có các sửa đổi Auth về xác minh và gửi lại email, quên, đặt lại và đổi mật khẩu. Đã sửa đường phát Piper cho thẻ và câu AAC của khách trên Android. Trên AVD, cài đè từ 4.2.2 giữ dữ liệu tổng hợp. Cả 167 thẻ VIE và 167 thẻ EN phát đến cuối trong chế độ máy bay. Phát cả câu, phát lại và thu âm native trong hai mục luyện nói đều đạt trong phạm vi mô phỏng.
+RC 24 giữ các sửa đổi Auth về xác minh và gửi lại email, quên, đặt lại và đổi mật khẩu, cùng đường phát Piper cho thẻ và câu AAC của khách. Nghiệm thu tính năng trên RC 23 ở AVD xác nhận cài đè từ 4.2.2 giữ dữ liệu tổng hợp, phát đủ 167 thẻ ở mỗi ngôn ngữ trong chế độ máy bay, phát cả câu và phát lại. Bốn ca thu âm native ở hai mục luyện nói đạt trong phạm vi phản hồi im lặng. RC 24 đã qua kiểm tra đóng gói và tương thích chữ ký, còn chờ cài đặt trên OPPO.
 
 Kiểm tra APK xác nhận Supabase Hybrid trong web bundle và DEX, metadata, ABI, chữ ký, ZIP alignment, 126 ELF tương thích 16 KB và không phát hiện các mẫu khóa riêng đã quét. Tài khoản tổng hợp đăng nhập production từ APK và API đồng bộ báo thành công. Supabase đã có callback Android trong Redirect URLs. Site URL vẫn là localhost cho luồng không chỉ định đích, và SMTP mặc định cần được thay để đăng ký bằng email ngoài nhóm dự án. Email đầu cuối, khôi phục Cloud sau cài lại, Live Gemini, phát âm và micro trên OPPO còn chờ nghiệm thu. Migration 20261210070000 tiếp tục chờ đánh giá dữ liệu và tương thích. [Chi tiết kiến trúc và kiểm thử](docs/Draft.md) · [Lịch sử phiên bản](docs/version.md)

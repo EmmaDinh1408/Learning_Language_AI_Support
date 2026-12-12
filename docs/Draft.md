@@ -4825,4 +4825,12 @@ Không áp dụng migration/deployment mới. Ca OPPO cần cài đè, xác minh
 - PASS phát TTS trên APK 23 cho đúng nhãn Luyện nói, Nói chuyện, Lịch hôm nay, Practice, Voice chat và Schedule. Kịch bản quan sát đúng văn bản và locale gửi tới Piper, rồi WebView phát tới cuối ở cả sáu lượt. Nghe cách phát âm trên OPPO vẫn chờ.
 - Live Gemini, chuyển lại Online và sinh học liệu dùng nhà cung cấp thật còn BLOCKED do chưa xác minh hạn mức miễn phí của cấu hình provider hiện hành. Nghiệm thu email thật chờ kết quả ở hộp thư. Luyện nói bằng giọng người, nâng cấp trên OPPO và chạy với laptop tắt còn NOT TESTED.
 
+### Checkpoint build Mobile Hybrid RC 24 — 12/12/2026
+
+- HEAD lúc bắt đầu là `1d9b31e`, working tree sạch. Bốn commit `8d92f59`, `7231167`, `639dd01` và `1d9b31e` đều là tổ tiên của HEAD. RC 23 vắng ở đường dẫn chính thức. APK Gradle còn lại khớp SHA-256 của RC 23 và được sao lưu ở `%TEMP%/EVE-RC23-before-RC24-20261212-234455/EVE-5.2.0-23.apk`.
+- Đổi `versionCode` trong `android/app/build.gradle` và giá trị xác minh trong `scripts/build_android.ps1`. Vite tạo production bundle mới. Gradle thực thi `packageEveRuntime`, biên dịch lại và thực thi `packageDebug`. Dấu thời gian của APK Gradle là `2026-12-12T23:48:27.6360945+07:00`.
+- Kiểm tra trước phát hành đạt cho ZIP CRC, zipalign 16 KB và 126 ELF, kể cả ELF trong archive Chaquopy. Quét 859 mục mã và native không thấy các mẫu khóa riêng được kiểm tra. 197 tệp web runtime trong APK khớp từng SHA-256 với frontend vừa build. Có chỉ mục clip và WAV VIE/EN, Chaquopy, hai model Vosk, hai giọng Piper và đúng cấu hình Supabase Eve Healthy trong DEX và web bundle. Đối chiếu APK chính thức với bản sao RC 23 cho thấy 748 tệp runtime và âm thanh có cùng SHA-256.
+- `vn.eve.language`, 5.2.0 (24), minSdk 24, targetSdk 35, arm64-v8a và x86_64. Chứng thư SHA-256 `9756ef9e59fb0ff51260e2c82159c8d2aa5ebbb4c7481582beca5028d7375ab1`. Chữ ký v2/v3 của cả ba APK 22, 23, 24 đều hợp lệ và cùng chứng thư. Bộ kiểm tra trước khi xuất khóa đúng SHA-256 của APK đã xác minh.
+- Artifact chính thức `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.643 byte, SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`. Kết quả 167 lượt thẻ mỗi ngôn ngữ trước đó gồm 166 thẻ tích hợp và một thẻ QA trong dữ liệu AVD. RC 24 giữ mã AAC, âm thanh và Auth của bản đã kiểm thử. Nghiệm thu cài đè và phát âm trên OPPO còn chờ.
+
 

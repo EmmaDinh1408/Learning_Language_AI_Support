@@ -2,6 +2,14 @@
 
 Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư mục làm việc hiện tại, kể cả thay đổi chưa commit. Tài liệu đối chiếu là `EVE_Bao_cao_BTL_Hoan_chinh.docx`. Mã FR, UC và NFR bên dưới theo bản Word. Chương 7 của báo cáo ghi nhận kết quả prototype trình duyệt và để ngỏ nghiệm thu Android trên APK.
 
+## EVE 5.2.0 · Mobile Hybrid Release Candidate · versionCode 24
+
+Build 12/12/2026 lúc 23:48:27.636 (UTC+7). APK `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.643 byte, SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`.
+
+- Build mới từ checkpoint `1d9b31e`. Thay đổi mã chỉ nâng versionCode từ 23 lên 24 và cập nhật kiểm tra versionCode tương ứng trong pipeline. VersionName vẫn là 5.2.0.
+- Vite production build và Gradle `:app:assembleDebug` tạo APK mới. Đối chiếu toàn bộ 197 tệp web runtime, ZIP CRC, zipalign 16 KB, 126 ELF và 859 mục quét mẫu khóa riêng đều đạt. Cấu hình Supabase Hybrid, runtime Chaquopy, Vosk/Piper VIE/EN và tài nguyên âm thanh AAC có trong gói.
+- Application ID, chứng thư và chữ ký v2/v3 tương thích với APK 22 và 23 đã đối chiếu. Bản 23 được sao lưu trước build. Cài đè trên OPPO còn chờ kiểm thử.
+
 ## EVE 5.2.0 · Mobile Hybrid Release Candidate · versionCode 23
 
 Ngày 12/12/2026. APK Android ký bằng chứng thư của EVE tại `android/app/build/outputs/mobile-apk/EVE.apk`. Dung lượng 290.821.650 byte. SHA-256 `C36D295BA2221AAAA6E86B767CC7DA2EBD5F4A03F77CB535C001504B8B813BC6`.
@@ -13,7 +21,7 @@ Ngày 12/12/2026. APK Android ký bằng chứng thư của EVE tại `android/a
 
 ### Theo dõi Auth sau khi cập nhật Dashboard
 
-Production đã xác minh `vn.eve.language://auth/callback` có trong Redirect URLs. Supabase chấp nhận một yêu cầu khôi phục mật khẩu cho tài khoản thử với callback này (HTTP 200). APK 23 xử lý đúng deep link hết hạn giả lập trên AVD. Bộ Auth 24/24 có ca mới xác minh signup, resend và recover gửi cùng callback. Luồng đọc thư rồi đặt lại và đổi mật khẩu thật còn chờ. Site URL vẫn là localhost và SMTP mặc định giới hạn người nhận. Các thay đổi trong đợt theo dõi chỉ thêm kiểm thử và tài liệu. APK 23 vẫn là bản Mobile Hybrid hiện hành.
+Production đã xác minh `vn.eve.language://auth/callback` có trong Redirect URLs. Supabase chấp nhận một yêu cầu khôi phục mật khẩu cho tài khoản thử với callback này (HTTP 200). APK 23 xử lý đúng deep link hết hạn giả lập trên AVD. Bộ Auth 24/24 có ca mới xác minh signup, resend và recover gửi cùng callback. Luồng đọc thư rồi đặt lại và đổi mật khẩu thật còn chờ. Site URL vẫn là localhost và SMTP mặc định giới hạn người nhận. Các thay đổi trong đợt theo dõi chỉ thêm kiểm thử và tài liệu. APK 23 là bản Mobile Hybrid tại thời điểm checkpoint này.
 
 ## Checkpoint bổ sung EVE 5.2.0 — 2026-12-12
 

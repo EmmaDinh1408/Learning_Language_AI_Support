@@ -142,10 +142,10 @@ class OfflineSpeech(private val context: Context, private val models: File) {
         val thread = Thread {
             val started = SystemClock.elapsedRealtime()
             try {
-                val voice = ensureVoiceLoaded(lang)
-                // Synthesize a minimal warmup syllable so ONNX threads & espeak tables are hot.
+                // Keep voice selection and generation under the same lock because changing
+                // languages releases the previous native voice.
                 val probeText = if (lang == "vi") "Chào" else "Hi"
-                val warmupAudio = synchronized(ttsLock) { voice.generate(probeText) }
+                val warmupAudio = synchronized(ttsLock) { ensureVoiceLoaded(lang).generate(probeText) }
                 if (warmupAudio.samples.isNotEmpty()) {
                     lastWarmupMs = SystemClock.elapsedRealtime() - started
                     ttsState = "READY"
@@ -269,7 +269,7 @@ class OfflineSpeech(private val context: Context, private val models: File) {
         return synchronized(ttsLock) {
             if (cacheKey != null) {
                 synchronized(cacheLock) {
-                    wavCache[cacheKey]?.let { return@synchronized it }
+                    wavCache[cacheKey]?.let { return it }
                 }
             }
             val voice = ensureVoiceLoaded(language)

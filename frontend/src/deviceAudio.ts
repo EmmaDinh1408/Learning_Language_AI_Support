@@ -447,7 +447,12 @@ export class DeviceAudio {
     ]);
     const voice = index[language];
     const clips = ids.map((id) => voice.clips[id]);
-    if (clips.some((clip) => !clip)) throw new Error("Không tìm thấy clip.");
+    if (clips.some((clip) => {
+      if (!clip) return true;
+      const [offset, samples] = clip;
+      return !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(samples) || samples <= 0
+        || (offset + samples) / voice.sampleRate > buffer.duration + 1 / buffer.sampleRate;
+    })) throw new Error("Đoạn giọng không hợp lệ.");
     telemetry?.onEngineReady?.(true);
 
     // When speed != 1.0, batch clips into small chunks (12 clips/batch) so even 500–1,000 card

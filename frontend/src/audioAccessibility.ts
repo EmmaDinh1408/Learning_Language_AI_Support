@@ -84,7 +84,6 @@ type QueuedAudioRequest = {
   language: Language;
   rate: number;
   source: string;
-  profileScope: string;
   t0TapMs: number;
   onStart?: () => void;
 };
@@ -104,7 +103,7 @@ function nowMs(): number {
  * - Strictly offline: bundled clips + local Piper TTS via DeviceAudio (zero Cloud TTS).
  * - Explicit AudioEngineState lifecycle (UNINITIALIZED / INITIALIZING / READY / PLAYING / PAUSED / ERROR).
  * - Startup prewarm of bundled audio clips & native Piper engine status probe.
- * - Preserves the latest valid tap if received during INITIALIZING (never silently drops 1st tap!).
+ * - Starts playback from the tap while prewarm shares in-flight resource loads.
  * - Enforces 8-level priority hierarchy & acoustic mic safety.
  * - Privacy-safe T0-T7 latency telemetry ring buffer (zero child text logged).
  */
@@ -119,7 +118,6 @@ export class EveAudioAccessibilityManager {
   private profileScope = "default";
   private settings: AudioFeedbackSettings = { ...defaultAudioFeedback };
   private onError?: (message: string) => void;
-  private pendingWhileInitializing: QueuedAudioRequest | null = null;
   private prewarmPromise: Promise<void> | null = null;
   private readonly diagnostics: AudioDiagnosticEntry[] = [];
 
@@ -135,7 +133,9 @@ export class EveAudioAccessibilityManager {
     this.language = options.language;
     this.rate = normalizeSpeechRate(options.rate);
     if (options.profileScope !== undefined) {
-      this.profileScope = options.profileScope || "default";
+      const nextScope = options.profileScope || "default";
+      if (nextScope !== this.profileScope) this.stop("profile_changed");
+      this.profileScope = nextScope;
     }
     this.settings = {
       ...defaultAudioFeedback,
@@ -164,8 +164,7 @@ export class EveAudioAccessibilityManager {
   }
 
   /**
-   * Prewarms bundled audio clips and probes native speech status without blocking UI.
-   * Any valid tap received while prewarming is kept and dispatched immediately upon READY.
+   * Prewarms bundled audio clips without delaying the next playback request.
    */
   prewarm(language: Language = this.language): Promise<void> {
     if (this.engineState === "READY" || this.engineState === "PLAYING") {
@@ -176,37 +175,15 @@ export class EveAudioAccessibilityManager {
     this.engineState = "INITIALIZING";
     this.prewarmPromise = this.audio
       .prewarm(language)
-      .then(() => {
-        if (this.engineState === "INITIALIZING") {
-          this.engineState = "READY";
-        }
-        this.flushPendingIfReady();
-      })
-      .catch(() => {
-        // Bundled clips prewarm failure still allows local Piper TTS playback.
-        if (this.engineState === "INITIALIZING") {
-          this.engineState = "READY";
-        }
-        this.flushPendingIfReady();
-      })
       .finally(() => {
+        if (this.engineState === "INITIALIZING") this.engineState = "READY";
         this.prewarmPromise = null;
       });
     return this.prewarmPromise;
   }
 
-  private flushPendingIfReady(): void {
-    const pending = this.pendingWhileInitializing;
-    if (!pending) return;
-    this.pendingWhileInitializing = null;
-    if (pending.profileScope !== this.profileScope) return;
-    if (isMicrophoneActive()) return;
-    this.dispatchNow(pending, "queued_init");
-  }
-
   stop(reason = "explicit_stop") {
     this.playbackToken += 1;
-    this.pendingWhileInitializing = null;
     this.isPlaying = false;
     this.currentPriority = 0;
     if (this.engineState === "PLAYING") {
@@ -294,7 +271,7 @@ export class EveAudioAccessibilityManager {
     const cleanParts = parts.filter((part) => part.text && part.text.trim().length > 0);
     if (!cleanParts.length) return false;
 
-    if (options?.onlyWhenIdle && (this.isPlaying || this.pendingWhileInitializing)) return false;
+    if (options?.onlyWhenIdle && this.isPlaying) return false;
 
     const kind = options?.kind ?? "button";
     const priority = options?.priority ?? this.priorityFor(kind);
@@ -370,30 +347,19 @@ export class EveAudioAccessibilityManager {
       language: lang,
       rate: normalizeSpeechRate(options?.rate ?? this.rate),
       source,
-      profileScope: this.profileScope,
       t0TapMs: t0,
       onStart: options?.onStart,
     };
-
-    // If engine is still in brief startup prewarm AND this is a bundled-clip request,
-    // wait for prewarm without dropping the first tap; if dynamic TTS, dispatch immediately
-    // while prewarm continues in parallel!
-    if (this.engineState === "INITIALIZING" && cleanParts.every((p) => Boolean(p.clip))) {
-      if (!this.pendingWhileInitializing || priority >= this.pendingWhileInitializing.priority) {
-        this.pendingWhileInitializing = req;
-      }
-      return true;
-    }
 
     if (this.engineState === "UNINITIALIZED" || this.engineState === "PAUSED" || this.engineState === "ERROR") {
       this.engineState = "READY";
     }
 
-    this.dispatchNow(req, "immediate");
+    this.dispatchNow(req);
     return true;
   }
 
-  private dispatchNow(req: QueuedAudioRequest, queueState: "immediate" | "queued_init"): void {
+  private dispatchNow(req: QueuedAudioRequest): void {
     const requestId = ++this.requestCounter;
     const token = ++this.playbackToken;
     const t1 = nowMs();
@@ -412,7 +378,7 @@ export class EveAudioAccessibilityManager {
       priority: req.priority,
       locale: req.language,
       engineState: this.engineState,
-      queueState,
+      queueState: "immediate",
       clipHit: false,
       cacheHit: false,
       cancellationReason: "",

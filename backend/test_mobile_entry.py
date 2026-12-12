@@ -166,6 +166,19 @@ class OfflineMobileSpeechTests(unittest.TestCase):
         self.headers["Cookie"] += "; " + cookie
         return cookie
 
+    def test_guest_mobile_can_speak_without_opening_transcription_or_cross_origin_access(self):
+        self.open_mobile()
+        path = "/api/v2/speech/synthesize"
+        payload = json.dumps({"text": "Con muốn nước", "language": "vi"}).encode()
+        headers = {"Content-Type": "application/json"}
+        self.assertEqual(self.request(path, b"", **{**headers, "Cookie": ""})[0], 403)
+        self.assertEqual(self.request(path, b"", **{**headers, "Origin": "https://example.test"})[0], 403)
+        self.assertEqual(self.request("/api/v2/speech/transcribe", b"", **headers)[0], 401)
+        self.assertEqual(self.calls, [])
+        status, response_headers, audio = self.request(path, payload, **headers)
+        self.assertEqual((status, response_headers["Content-Type"], audio), (200, "audio/wav", self.wav()))
+        self.assertEqual(self.calls, [("vi", "Con muốn nước")])
+
     def test_standalone_speech_reuses_authentication_and_wav_validation(self):
         self.open_mobile()
         self.assertEqual(json.loads(self.request("/api/v2/speech/availability")[2]), {"vi": True, "en": False})

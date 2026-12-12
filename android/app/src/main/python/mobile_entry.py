@@ -160,6 +160,14 @@ def _start(directory, supabase_url, supabase_key, backend_url, native_speech, st
                 return
             if upstream:
                 self._proxy_api()
+            elif native_speech is not None and urlparse(self.path).path == "/api/v2/speech/synthesize":
+                # Guest AAC needs local Piper for words and sentences without clips.
+                # The runtime cookie above and the same-origin check still apply.
+                def synthesize():
+                    self._check_workspace_origin()
+                    return self._synthesize(require_user=False)
+
+                self._handle_wav(synthesize)
             else:
                 super().do_POST()
 

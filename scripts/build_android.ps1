@@ -196,14 +196,15 @@ $aapt = Join-Path $buildTools.FullName 'aapt.exe'
 foreach ($tool in @($apksigner, $zipalign, $aapt)) {
   if (!(Test-Path -LiteralPath $tool)) { throw 'Required Android APK validation tools are missing.' }
 }
-$signature = (& $apksigner verify --print-certs $builtApk 2>&1 | Out-String)
+# apksigner can emit JDK warnings on stderr even when verification succeeds.
+$signature = (& $apksigner verify --print-certs $builtApk | Out-String)
 if ($LASTEXITCODE -ne 0 -or $signature -notmatch '(?im)Signer #1 certificate SHA-256 digest:\s*9756ef9e59fb0ff51260e2c82159c8d2aa5ebbb4c7481582beca5028d7375ab1') {
   throw 'APK signature does not match the versionCode 21 signing certificate.'
 }
 & $zipalign -c -P 16 -v 4 $builtApk *> $null
 if ($LASTEXITCODE -ne 0) { throw 'APK ZIP/native-library alignment validation failed.' }
 $badging = (& $aapt dump badging $builtApk 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='vn\.eve\.language'.*versionCode='22'.*versionName='5\.2\.0'" -or
+if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='vn\.eve\.language'.*versionCode='23'.*versionName='5\.2\.0'" -or
     $badging -notmatch "sdkVersion:'24'" -or $badging -notmatch "targetSdkVersion:'35'") {
   throw 'APK manifest identity or SDK levels do not match the Mobile release requirements.'
 }

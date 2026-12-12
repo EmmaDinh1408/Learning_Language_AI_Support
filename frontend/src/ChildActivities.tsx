@@ -18,7 +18,7 @@ import {
 import { HorizontalScrollStrip } from "./UiHelpers";
 
 export const defaultCards: Card[] = content.cards as Card[];
-const builtInIds = new Set(defaultCards.map((card) => card.id));
+const builtInCards = new Map(defaultCards.map((card) => [card.id, card]));
 export const iconRegistry = {
   apple: Apple,
   book: BookOpen,
@@ -52,7 +52,9 @@ export function CardImage({ card, size = "standard" }: { card?: Card; size?: "co
 }
 
 export function cardVoice(card: Card, language: Language): { text: string; clip?: string } {
-  return { text: card[language] || card.vi, clip: builtInIds.has(card.id) ? card.id : undefined };
+  const text = card[language] || card.vi;
+  const builtIn = builtInCards.get(card.id);
+  return { text, clip: builtIn?.[language] === text ? card.id : undefined };
 }
 
 type Play = (parts: ReturnType<typeof cardVoice>[], onStart?: () => void) => void;

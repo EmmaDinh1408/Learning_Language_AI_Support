@@ -1,0 +1,783 @@
+{
+  "type": "controlled synthetic graph comparison",
+  "recipe": {
+    "input": "Same NFC text, desktop WASM phonemes and Piper blank-padded IDs for both ONNX files.",
+    "inference": "ONNX Runtime CPU, scales 0.5/1.0/0.333, stochastic graph. No mobile playback.",
+    "conversion": "Both float arrays quantized by the same PCM16 code at 22050 Hz.",
+    "listening": "HUMAN_LISTENING_PENDING",
+    "reproduce": "node scripts/check_vietnamese_tts_parity.mjs --compare-graphs <new-output-directory>"
+  },
+  "assets": {
+    "desktopModelSha256": "0567643f67b8329a46b3f0b549befc58e1e7e21ef558677768068d23a41d8471",
+    "androidModelSha256": "df1512ef3265609f147ae23726b8c8867c6d28e60acb9ffca3545e11783b809f",
+    "phonemeType": "espeak",
+    "language": "vi",
+    "inference": {
+      "noise_scale": 0.5,
+      "length_scale": 1,
+      "noise_w": 0.333
+    },
+    "desktopTokens": 166,
+    "androidTokens": 154,
+    "mapDifferences": [
+      {
+        "symbol": "g",
+        "desktop": [
+          154
+        ],
+        "android": null
+      },
+      {
+        "symbol": "ʦ",
+        "desktop": [
+          155
+        ],
+        "android": null
+      },
+      {
+        "symbol": "X",
+        "desktop": [
+          156
+        ],
+        "android": null
+      },
+      {
+        "symbol": "̝",
+        "desktop": [
+          157
+        ],
+        "android": null
+      },
+      {
+        "symbol": "̊",
+        "desktop": [
+          158
+        ],
+        "android": null
+      },
+      {
+        "symbol": "ɝ",
+        "desktop": [
+          159
+        ],
+        "android": null
+      },
+      {
+        "symbol": "ʷ",
+        "desktop": [
+          160
+        ],
+        "android": null
+      },
+      {
+        "symbol": "aɪ",
+        "desktop": [
+          161
+        ],
+        "android": null
+      },
+      {
+        "symbol": "aʊ",
+        "desktop": [
+          162
+        ],
+        "android": null
+      },
+      {
+        "symbol": "ɔɪ",
+        "desktop": [
+          163
+        ],
+        "android": null
+      },
+      {
+        "symbol": "eɪ",
+        "desktop": [
+          164
+        ],
+        "android": null
+      },
+      {
+        "symbol": "oʊ",
+        "desktop": [
+          165
+        ],
+        "android": null
+      }
+    ]
+  },
+  "graphMetrics": [
+    {
+      "text": "Cá",
+      "wasmPhonemes": [
+        [
+          "k",
+          "ˈ",
+          "a",
+          "ː",
+          "ɜ"
+        ]
+      ],
+      "blankPaddedIds": [
+        1,
+        0,
+        23,
+        0,
+        120,
+        0,
+        14,
+        0,
+        122,
+        0,
+        62,
+        0,
+        2
+      ],
+      "graphs": {
+        "desktop": {
+          "wav": {
+            "rate": 22050,
+            "durationMs": 174.1,
+            "frames": 3840,
+            "peak": 10095,
+            "clipped": 0,
+            "dc": 1.63,
+            "rms": 2693
+          }
+        },
+        "android": {
+          "wav": {
+            "rate": 22050,
+            "durationMs": 185.8,
+            "frames": 4096,
+            "peak": 8719,
+            "clipped": 0,
+            "dc": -4.2,
+            "rms": 2275
+          }
+        }
+      }
+    },
+    {
+      "text": "Chào",
+      "wasmPhonemes": [
+        [
+          "t",
+          "ʃ",
+          "ˈ",
+          "a",
+          "ː",
+          "2",
+          "w"
+        ]
+      ],
+      "blankPaddedIds": [
+        1,
+        0,
+        32,
+        0,
+        96,
+        0,
+        120,
+        0,
+        14,
+        0,
+        122,
+        0,
+        132,
+        0,
+        35,
+        0,
+        2
+      ],
+      "graphs": {
+        "desktop": {
+          "floatSha256": "bb3024ee39b6e362ba71f828a97312204106b1f0ad7740e24685cf32f222e952",
+          "wav": {
+            "rate": 22050,
+            "frames": 5632,
+            "durationMs": 255.4,
+            "clipped": 0,
+            "peak": 10133,
+            "dc": 1.75,
+            "rms": 2992,
+            "leadingBelowMinus40dBFSms": 12.2,
+            "trailingBelowMinus40dBFSms": 0.3,
+            "sha256": "262125ae30b63fa26df0a5d66da7a0f1c2505c1207a7e0e7168c6c5d904438d4"
+          }
+        },
+        "android": {
+          "floatSha256": "34ce6cb81c20c1664205f69f031017c6fbabf30b8580240e08e51fc721c846a3",
+          "wav": {
+            "rate": 22050,
+            "frames": 5888,
+            "durationMs": 267,
+            "clipped": 0,
+            "peak": 12440,
+            "dc": 3.64,
+            "rms": 3296,
+            "leadingBelowMinus40dBFSms": 0.8,
+            "trailingBelowMinus40dBFSms": 8.5,
+            "sha256": "471d8e1d2153f44adc08d9fc7f037a318b5552938b0aa7876e952b9c7070338c"
+          }
+        }
+      }
+    },
+    {
+      "text": "Xin chào",
+      "wasmPhonemes": [
+        [
+          "s",
+          "ˈ",
+          "i",
+          "n",
+          " ",
+          "t",
+          "ʃ",
+          "ˈ",
+          "a",
+          "ː",
+          "2",
+          "w"
+        ]
+      ],
+      "blankPaddedIds": [
+        1,
+        0,
+        31,
+        0,
+        120,
+        0,
+        21,
+        0,
+        26,
+        0,
+        3,
+        0,
+        32,
+        0,
+        96,
+        0,
+        120,
+        0,
+        14,
+        0,
+        122,
+        0,
+        132,
+        0,
+        35,
+        0,
+        2
+      ],
+      "graphs": {
+        "desktop": {
+          "floatSha256": "bcac316325104d9a1737b28c285cd685ec01767364dd0fcc6042f2fce59eeb3c",
+          "wav": {
+            "rate": 22050,
+            "frames": 10496,
+            "durationMs": 476,
+            "clipped": 0,
+            "peak": 14108,
+            "dc": 3.36,
+            "rms": 3284,
+            "leadingBelowMinus40dBFSms": 14.5,
+            "trailingBelowMinus40dBFSms": 0,
+            "sha256": "538765c233238016b2d8a695eb5c0f73d1fa543a4f0035a5d61bf7ba5df25396"
+          }
+        },
+        "android": {
+          "floatSha256": "0af6b6c4d3eb12e1faede401446be7c4332b55b56b1ac9f52f7ae7524541be3e",
+          "wav": {
+            "rate": 22050,
+            "frames": 9216,
+            "durationMs": 418,
+            "clipped": 0,
+            "peak": 12088,
+            "dc": 3.34,
+            "rms": 3150,
+            "leadingBelowMinus40dBFSms": 9.3,
+            "trailingBelowMinus40dBFSms": 0.5,
+            "sha256": "d57a5512a908be4015515b37065533c3e7ccdd0be0878e683027702cc61ac036"
+          }
+        }
+      }
+    },
+    {
+      "text": "Ông",
+      "wasmPhonemes": [
+        [
+          "ˈ",
+          "o",
+          "ŋ"
+        ]
+      ],
+      "blankPaddedIds": [
+        1,
+        0,
+        120,
+        0,
+        27,
+        0,
+        44,
+        0,
+        2
+      ],
+      "graphs": {
+        "desktop": {
+          "floatSha256": "0f2ff7af8f8b3e5fb5a9d58002db6ebb98150106c65672376f0d9aa552273b39",
+          "wav": {
+            "rate": 22050,
+            "frames": 3328,
+            "durationMs": 150.9,
+            "clipped": 0,
+            "peak": 6401,
+            "dc": 4.72,
+            "rms": 1543,
+            "leadingBelowMinus40dBFSms": 11.7,
+            "trailingBelowMinus40dBFSms": 17.9,
+            "sha256": "f9a240ab8fdec6902800169ee99aa8daa0d5fa1308995c2c73c59d4ee808a13b"
+          }
+        },
+        "android": {
+          "floatSha256": "62aef89630a374464ace22358452eb86a9e42a485a36d912521251fc3564c442",
+          "wav": {
+            "rate": 22050,
+            "frames": 3072,
+            "durationMs": 139.3,
+            "clipped": 0,
+            "peak": 12119,
+            "dc": -9.63,
+            "rms": 3728,
+            "leadingBelowMinus40dBFSms": 0,
+            "trailingBelowMinus40dBFSms": 0,
+            "sha256": "4bdae64aff0c2d00f69d7d92d53c4bf347a4c890a54ad7fe856d2ba0acf06669"
+          }
+        }
+      }
+    },
+    {
+      "text": "Ông nội",
+      "wasmPhonemes": [
+        [
+          "ˈ",
+          "o",
+          "ŋ",
+          " ",
+          "n",
+          "ˈ",
+          "o",
+          "6",
+          "j"
+        ]
+      ],
+      "blankPaddedIds": [
+        1,
+        0,
+        120,
+        0,
+        27,
+        0,
+        44,
+        0,
+        3,
+        0,
+        26,
+        0,
+        120,
+        0,
+        27,
+        0,
+        136,
+        0,
+        22,
+        0,
+        2
+      ],
+      "graphs": {
+        "desktop": {
+          "floatSha256": "86b8bbc2d4e2985405a0943ccedbdbc88de51d8726cf26a5363f8e165c970883",
+          "wav": {
+            "rate": 22050,
+            "frames": 8704,
+            "durationMs": 394.7,
+            "clipped": 0,
+            "peak": 17565,
+            "dc": 4,
+            "rms": 4188,
+            "leadingBelowMinus40dBFSms": 10.8,
+            "trailingBelowMinus40dBFSms": 25.4,
+            "sha256": "a81838f31100a3a7b3ddb72377abf0d560c17ee52c6a3ad73b981f31c2bf793f"
+          }
+        },
+        "android": {
+          "floatSha256": "ec9624109b746dc0d553dcd3da13b3976343a6ae532eaa5090a8e762d7075cd6",
+          "wav": {
+            "rate": 22050,
+            "frames": 6656,
+            "durationMs": 301.9,
+            "clipped": 0,
+            "peak": 12482,
+            "dc": -3.93,
+            "rms": 3683,
+            "leadingBelowMinus40dBFSms": 1.5,
+            "trailingBelowMinus40dBFSms": 1.7,
+            "sha256": "fdbedc583693e055384ec0eeeb54451eb4c60e2be2bd7ce500e8fe6a13d3a2d0"
+          }
+        }
+      }
+    },
+    {
+      "text": "Nói chuyện",
+      "wasmPhonemes": [
+        [
+          "n",
+          "ˈ",
+          "ɔ",
+          "ɜ",
+          "j",
+          " ",
+          "t",
+          "ʃ",
+          "w",
+          "ˈ",
+          "i",
+          "ɛ",
+          "6",
+          "n"
+        ]
+      ],
+      "blankPaddedIds": [
+        1,
+        0,
+        26,
+        0,
+        120,
+        0,
+        54,
+        0,
+        62,
+        0,
+        22,
+        0,
+        3,
+        0,
+        32,
+        0,
+        96,
+        0,
+        35,
+        0,
+        120,
+        0,
+        21,
+        0,
+        61,
+        0,
+        136,
+        0,
+        26,
+        0,
+        2
+      ],
+      "graphs": {
+        "desktop": {
+          "floatSha256": "223cb4b213ef082982bf879bc950ad42cf4aeac1da9c9256d4681d178ea450de",
+          "wav": {
+            "rate": 22050,
+            "frames": 10496,
+            "durationMs": 476,
+            "clipped": 0,
+            "peak": 18712,
+            "dc": 0.5,
+            "rms": 3786,
+            "leadingBelowMinus40dBFSms": 59.8,
+            "trailingBelowMinus40dBFSms": 0.7,
+            "sha256": "acebc8a9b08b31273f1a089ae05f4307bddef8413c9f6056df90c577a6772820"
+          }
+        },
+        "android": {
+          "floatSha256": "79395b2d7ea0e2508f77d40e6e2137d5c746da5c05499f117547a2093c4a2abf",
+          "wav": {
+            "rate": 22050,
+            "frames": 8192,
+            "durationMs": 371.5,
+            "clipped": 0,
+            "peak": 18759,
+            "dc": -10.56,
+            "rms": 4434,
+            "leadingBelowMinus40dBFSms": 0,
+            "trailingBelowMinus40dBFSms": 0,
+            "sha256": "bdf07569c3f6ffee139e49d71f319fd07ad80df5ff7f0e853905e52e1ac0192b"
+          }
+        }
+      }
+    }
+  ],
+  "vosk": [
+    {
+      "group": "graph-parity",
+      "file": "ca-desktop-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Cá",
+      "normalized": "Cá",
+      "actual": "",
+      "exact": false,
+      "empty": true,
+      "diacriticOnly": false,
+      "deleted": 1,
+      "added": 0,
+      "substituted": 0,
+      "words": 1,
+      "charErrors": 2,
+      "characters": 2,
+      "wallMs": 4749,
+      "sampleRate": 22050,
+      "audioMs": 174,
+      "sha256": "0a524171a21108d705ffa85fd67fa3e42f8c4961ed74db89abbb6f7b8cb96051"
+    },
+    {
+      "group": "graph-parity",
+      "file": "ca-android-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Cá",
+      "normalized": "Cá",
+      "actual": "c",
+      "exact": false,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 1,
+      "words": 1,
+      "charErrors": 1,
+      "characters": 2,
+      "wallMs": 4560,
+      "sampleRate": 22050,
+      "audioMs": 186,
+      "sha256": "a1480b18f30481bdb55d1023ea8f88f3a6b0c53b43595e5404bbab4e4d1db55d"
+    },
+    {
+      "group": "graph-parity",
+      "file": "chao-desktop-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Chào",
+      "normalized": "Chào",
+      "actual": "sau",
+      "exact": false,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 1,
+      "words": 1,
+      "charErrors": 4,
+      "characters": 4,
+      "wallMs": 2837,
+      "sampleRate": 22050,
+      "audioMs": 255,
+      "sha256": "262125ae30b63fa26df0a5d66da7a0f1c2505c1207a7e0e7168c6c5d904438d4"
+    },
+    {
+      "group": "graph-parity",
+      "file": "chao-android-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Chào",
+      "normalized": "Chào",
+      "actual": "sau",
+      "exact": false,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 1,
+      "words": 1,
+      "charErrors": 4,
+      "characters": 4,
+      "wallMs": 2966,
+      "sampleRate": 22050,
+      "audioMs": 267,
+      "sha256": "471d8e1d2153f44adc08d9fc7f037a318b5552938b0aa7876e952b9c7070338c"
+    },
+    {
+      "group": "graph-parity",
+      "file": "xin-chao-desktop-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Xin chào",
+      "normalized": "Xin chào",
+      "actual": "xin chào",
+      "exact": true,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 0,
+      "words": 2,
+      "charErrors": 0,
+      "characters": 8,
+      "wallMs": 4402,
+      "sampleRate": 22050,
+      "audioMs": 476,
+      "sha256": "538765c233238016b2d8a695eb5c0f73d1fa543a4f0035a5d61bf7ba5df25396"
+    },
+    {
+      "group": "graph-parity",
+      "file": "xin-chao-android-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Xin chào",
+      "normalized": "Xin chào",
+      "actual": "xin chào",
+      "exact": true,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 0,
+      "words": 2,
+      "charErrors": 0,
+      "characters": 8,
+      "wallMs": 5018,
+      "sampleRate": 22050,
+      "audioMs": 418,
+      "sha256": "d57a5512a908be4015515b37065533c3e7ccdd0be0878e683027702cc61ac036"
+    },
+    {
+      "group": "graph-parity",
+      "file": "ong-desktop-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Ông",
+      "normalized": "Ông",
+      "actual": "",
+      "exact": false,
+      "empty": true,
+      "diacriticOnly": false,
+      "deleted": 1,
+      "added": 0,
+      "substituted": 0,
+      "words": 1,
+      "charErrors": 3,
+      "characters": 3,
+      "wallMs": 1987,
+      "sampleRate": 22050,
+      "audioMs": 151,
+      "sha256": "f9a240ab8fdec6902800169ee99aa8daa0d5fa1308995c2c73c59d4ee808a13b"
+    },
+    {
+      "group": "graph-parity",
+      "file": "ong-android-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Ông",
+      "normalized": "Ông",
+      "actual": "",
+      "exact": false,
+      "empty": true,
+      "diacriticOnly": false,
+      "deleted": 1,
+      "added": 0,
+      "substituted": 0,
+      "words": 1,
+      "charErrors": 3,
+      "characters": 3,
+      "wallMs": 1952,
+      "sampleRate": 22050,
+      "audioMs": 139,
+      "sha256": "4bdae64aff0c2d00f69d7d92d53c4bf347a4c890a54ad7fe856d2ba0acf06669"
+    },
+    {
+      "group": "graph-parity",
+      "file": "ong-noi-desktop-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Ông nội",
+      "normalized": "Ông nội",
+      "actual": "quân đội",
+      "exact": false,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 2,
+      "words": 2,
+      "charErrors": 5,
+      "characters": 7,
+      "wallMs": 5085,
+      "sampleRate": 22050,
+      "audioMs": 395,
+      "sha256": "a81838f31100a3a7b3ddb72377abf0d560c17ee52c6a3ad73b981f31c2bf793f"
+    },
+    {
+      "group": "graph-parity",
+      "file": "ong-noi-android-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Ông nội",
+      "normalized": "Ông nội",
+      "actual": "lương thực",
+      "exact": false,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 2,
+      "words": 2,
+      "charErrors": 7,
+      "characters": 7,
+      "wallMs": 5341,
+      "sampleRate": 22050,
+      "audioMs": 302,
+      "sha256": "fdbedc583693e055384ec0eeeb54451eb4c60e2be2bd7ce500e8fe6a13d3a2d0"
+    },
+    {
+      "group": "graph-parity",
+      "file": "noi-chuyen-desktop-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Nói chuyện",
+      "normalized": "Nói chuyện",
+      "actual": "nóichuyện",
+      "exact": true,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 0,
+      "words": 2,
+      "charErrors": 0,
+      "characters": 10,
+      "wallMs": 3409,
+      "sampleRate": 22050,
+      "audioMs": 476,
+      "sha256": "acebc8a9b08b31273f1a089ae05f4307bddef8413c9f6056df90c577a6772820"
+    },
+    {
+      "group": "graph-parity",
+      "file": "noi-chuyen-android-graph",
+      "lang": "vi",
+      "engine": "vosk",
+      "expected": "Nói chuyện",
+      "normalized": "Nói chuyện",
+      "actual": "lịch sử",
+      "exact": false,
+      "empty": false,
+      "diacriticOnly": false,
+      "deleted": 0,
+      "added": 0,
+      "substituted": 2,
+      "words": 2,
+      "charErrors": 8,
+      "characters": 10,
+      "wallMs": 4375,
+      "sampleRate": 22050,
+      "audioMs": 372,
+      "sha256": "bdf07569c3f6ffee139e49d71f319fd07ad80df5ff7f0e853905e52e1ac0192b"
+    }
+  ]
+}

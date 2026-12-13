@@ -95,11 +95,20 @@ const extendedSamples = [
 ].map((text, index) => [`voice-${String(index + 1).padStart(2, "0")}`, text]);
 const directCorpus = process.argv.includes("--extended") ? [...directSamples, ...extendedSamples] : directSamples;
 const android = process.argv.includes("--android");
-if (android && direct) throw Error("Select either --android or --direct");
+const graphs = process.argv.includes("--graphs");
+const zipformer = process.argv.includes("--zipformer");
+if ([android, direct, graphs].filter(Boolean).length > 1 || (zipformer && !graphs)) {
+  throw Error("Select one audio source. --zipformer requires --graphs.");
+}
+const graphSamples = [["ca", "Cá"], ["chao", "Chào"], ["xin-chao", "Xin chào"],
+  ["ong", "Ông"], ["ong-noi", "Ông nội"], ["noi-chuyen", "Nói chuyện"]];
 const groups = direct ? [["direct-piper", directCorpus]]
   : android ? [["rc26-runtime", [directSamples[0], directSamples[3], directSamples[4]]]]
+  : graphs ? [["graph-parity", graphSamples.flatMap(([id, text]) =>
+    ["desktop", "android"].map(graph => [`${id}-${graph}-graph`, text]))]]
   : [["before-android-defaults", corpus], ["after-android-config", [...corpus, ...extra]]];
 if (directory) console.log(JSON.stringify({directory}));
+const graphTotals = {};
 for (const [group, samples] of groups) {
   for (const [file, expected, lang = "vi"] of samples) {
     let wav;
@@ -115,18 +124,33 @@ for (const [group, samples] of groups) {
     const pcm = readPcm16(wav);
     const started = performance.now();
     const spoken = spawnSync("py", ["-3", "-c",
-      "from model.speech_recognition import transcribe_wav; import sys; print(transcribe_wav(sys.stdin.buffer.read(), sys.argv[1]))", lang], {
+      zipformer
+        ? "from model.speech_recognition import read_speech_pcm, _transcribe_vietnamese; import sys; print(_transcribe_vietnamese(read_speech_pcm(sys.stdin.buffer.read())))"
+        : "from model.speech_recognition import transcribe_wav; import sys; print(transcribe_wav(sys.stdin.buffer.read(), sys.argv[1]))", lang], {
       input: wav16k(pcm), encoding: "utf8",
-      env: {...process.env, PYTHONIOENCODING:"utf-8", EVE_ZIPFORMER_MODEL_VI:"__eve_audit_force_vosk_only__"},
+      env: {...process.env, PYTHONIOENCODING: "utf-8",
+        ...(zipformer ? {} : { EVE_ZIPFORMER_MODEL_VI: "__eve_audit_force_vosk_only__" })},
     });
-    if (spoken.status !== 0) throw Error(spoken.stderr || "Local Vosk failed");
+    if (spoken.status !== 0) throw Error(spoken.stderr || "Local recognition failed");
     const actual = spoken.stdout.trim();
     const ref = normalize(expected);
     const hyp = normalize(actual);
     const [deleted, added, substituted] = errors(words(ref), words(hyp));
     const chars = errors([...ref], [...hyp]).reduce((sum, n) => sum + n, 0);
+    if (graphs) {
+      const graph = file.endsWith("-desktop-graph") ? "desktop" : "android";
+      const total = graphTotals[graph] ??= { count: 0, exact: 0, empty: 0, wordEdits: 0, words: 0, charEdits: 0, chars: 0 };
+      total.count++;
+      total.exact += Number(ref === hyp);
+      total.empty += Number(!hyp);
+      total.wordEdits += deleted + added + substituted;
+      total.words += words(ref).length;
+      total.charEdits += chars;
+      total.chars += [...ref].length;
+    }
     console.log(JSON.stringify({
-      group, file, lang, expected, normalized: expected.normalize("NFC"), actual, exact: ref === hyp,
+      group, file, lang, engine: zipformer ? "zipformer" : "vosk",
+      expected, normalized: expected.normalize("NFC"), actual, exact: ref === hyp, empty: !hyp,
       diacriticOnly: ref !== hyp && unaccent(ref) === unaccent(hyp),
       deleted, added, substituted, words: words(ref).length,
       charErrors: chars, characters: [...ref].length, wallMs: Math.round(performance.now() - started),
@@ -135,3 +159,4 @@ for (const [group, samples] of groups) {
     }));
   }
 }
+if (graphs) console.log(JSON.stringify({ engine: zipformer ? "zipformer" : "vosk", graphTotals }));

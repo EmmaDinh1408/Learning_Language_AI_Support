@@ -8,6 +8,8 @@ EVE giúp trẻ bày tỏ nhu cầu qua bảng thẻ AAC, luyện nói theo mẫ
 
 RC26 sửa tranh chấp sự kiện micro và trạng thái Cloud giữa các lượt VoiceBot. Đo Vosk bằng WAV tổng hợp trên RC25 vẫn cho thấy sai số tiếng Việt. Kết quả và bước nghiệm thu OPPO ở [Draft](docs/Draft.md#rc25--điều-tra-lỗi-giọng-nói-trên-oppo--13122026).
 
+Đang đối chiếu hai graph Piper tiếng Việt dùng trong RC26. APK hiện hành vẫn là RC26. Xem [hồ sơ đo engine giọng Việt](docs/Draft.md#rc26--đối-chiếu-engine-giọng-việt).
+
 ## Sử dụng
 
 1. Trên Android 7.0 trở lên, mở APK để cài hoặc cập nhật bằng cùng chữ ký. Khi cần bảo toàn dữ liệu, hãy cập nhật tại chỗ.

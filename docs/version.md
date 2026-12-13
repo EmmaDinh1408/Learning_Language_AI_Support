@@ -9,6 +9,10 @@ Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư m�
 - PASS ZIP integrity, ZIP 16 KB, ELF 16 KB (150 thư viện, gồm archive Chaquopy) và quét mẫu khóa trong runtime (39 mục). Đối chiếu 747 mục asset Vosk/Piper/AAC trùng byte với RC25. Cấu hình Cloud Hybrid đạt kiểm tra đóng gói. DEX có bridge thu âm ba đối số và `requestId`.
 - Hai bản sửa runtime là phân tách sự kiện của từng bản ghi micro và trạng thái Cloud của từng lượt VoiceBot. Trên AVD RC26, cài đè RC25 thành công; 167/167 thẻ mỗi ngôn ngữ, phát câu và replay đạt. STT VIE tổng hợp còn sai số. Sau khi cấp quyền tạm trên AVD, micro bài học đạt 4/4 ca bắt đầu/dừng và phản hồi im lặng. Edge local 22/22. Nghiệm thu OPPO, nghe chất lượng tiếng Việt và Gemini live vẫn đang mở.
 
+## Theo dõi sau RC26 · Engine giọng Việt
+
+Đã xác minh desktop và Android dùng hai graph Piper khác hash và bảng token khác phạm vi. Đang phân tích WAV đối chứng. APK phân phối vẫn là RC26.
+
 ## EVE 5.2.0 · Mobile Hybrid Release Candidate · versionCode 25
 
 - Build ngày 13/12/2026 08:55 (UTC+7) từ commit `ef85af1` bằng `scripts/build_android.ps1` (Hybrid). Đường dẫn: `android/app/build/outputs/mobile-apk/EVE.apk`. 290.822.180 byte, SHA-256 `18A8D87255EAC231B179B102C6ACBB8F68FC58F22FCA66C6FCF33849957EE0A2`. `vn.eve.language`, versionName 5.2.0, versionCode 25, minSdk 24, targetSdk 35, ABI arm64-v8a và x86_64.

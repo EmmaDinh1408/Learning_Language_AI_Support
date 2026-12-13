@@ -26,6 +26,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from backend import chat_store, core_vocabulary
+from backend.scenario_account import ScenarioServiceError
 from backend.server import COOKIE_NAME, Database, EveHandler, EveServer
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -438,6 +439,43 @@ class Eve421VoicePrivacyAndAudioFeedbackTests(_EveHttpTestCase):
         )
         self.assertIsNone(res)
         self.assertEqual(dc.last_cloud_status, "unavailable")
+
+    def test_cloud_voice_hybrid_recovers_after_each_failure_without_retry_storm(self):
+        calls: list[str] = []
+        script = [
+            ScenarioServiceError(503, "down"),
+            ScenarioServiceError(429, "limit", "limit"),
+            ScenarioServiceError(403, "consent", "consent_required"),
+            {"status": "ok", "provider": "gemini", "text": "Con uống nước mát nhé!"},
+        ]
+
+        class _FakeSession:
+            owner_id = "owner-123"
+
+        class _FakeAccount:
+            configured = True
+            session = _FakeSession()
+
+            def _post(self, path, body, session, timeout=15):
+                calls.append(path)
+                outcome = script.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+        dc = chat_store.DeviceChat(
+            self.server.workspace.database,
+            _FakeAccount(),
+            lambda _tok: True,
+            profile="prof_1",
+        )
+        config = {"ageGroup": "6-8", "replyLength": "short", "topics": ["daily"]}
+        expected = ["unavailable", "limit", "consent_required", "ok"]
+        for index, status in enumerate(expected, start=1):
+            res = dc._cloud_voice_reply("Con muốn uống nước", "vi", [], config)
+            self.assertEqual(dc.last_cloud_status, status)
+            self.assertEqual(len(calls), index, "exactly one Edge call per turn")
+            self.assertEqual(res is not None, status == "ok")
 
     def test_save_history_disabled_stores_zero_rows_and_zero_audio(self):
         buf = io.BytesIO()

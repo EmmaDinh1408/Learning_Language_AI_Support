@@ -97,6 +97,20 @@ class SyntheticChildSafetyTests(unittest.TestCase):
         for bad in unsafe_outputs:
             self.assertIsNone(child_safety.validate_output(bad, "vi", CFG_3_5), f"Unsafe output passed: {bad!r}")
 
+    def test_history_filter_is_superset_of_edge_input_safety(self):
+        # The voice-companion Edge Function rejects the whole request (422) when any history turn is
+        # fear / pause / adult-topic. The client must drop such turns so Online AI keeps working.
+        history = [
+            {"role": "user", "content": "Con sợ"}, {"role": "assistant", "content": "EVE ở đây với con."},
+            {"role": "user", "content": "Con không muốn nói nữa"}, {"role": "assistant", "content": "Mình nghỉ nhé."},
+            {"role": "user", "content": "Con cừu có màu gì?"}, {"role": "assistant", "content": "Con cừu màu trắng."},
+        ]
+        kept = child_safety.sanitize_history(history)
+        self.assertEqual(kept, [{"child": "Con cừu có màu gì?", "eve": "Con cừu màu trắng."}])
+        for turn in kept:
+            self.assertLessEqual(len(turn["child"]), 160)
+            self.assertLessEqual(len(turn["eve"]), 160)
+
 
 if __name__ == "__main__":
     unittest.main()

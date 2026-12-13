@@ -74,6 +74,25 @@ class OfflineCompanionTests(unittest.TestCase):
         self.assertIn("phim", changed.text)
         self.assertIn("movie", companion.reply("I want to watch a movie", "en", [], []).text.lower())
 
+    def test_topic_change_after_sheep_conversation_answers_movie(self):
+        sheep = companion.reply("Con cừu có màu gì?", "vi", [], [])
+        self.assertIn("trắng", sheep.text.lower())
+        history = [
+            {"role": "user", "content": "Con cừu có màu gì?"},
+            {"role": "assistant", "content": sheep.text},
+        ]
+        for phrase in ("Con muốn xem phim", "con muon xem phim"):
+            with self.subTest(phrase=phrase):
+                changed = companion.reply(phrase, "vi", history, ["con cừu"])
+                self.assertIn("phim", changed.text.lower())
+                self.assertNotIn("cừu", changed.text.lower())
+        english = companion.reply("I want to watch a movie", "en", [
+            {"role": "user", "content": "What colour is a sheep?"},
+            {"role": "assistant", "content": "A sheep is white and fluffy."},
+        ], [])
+        self.assertIn("movie", english.text.lower())
+        self.assertNotIn("sheep", english.text.lower())
+
     def test_safeguard_still_triggers_first(self):
         safe = companion.reply("con bị đánh", "vi", [], [])
         self.assertEqual(safe.provider, "safeguard")

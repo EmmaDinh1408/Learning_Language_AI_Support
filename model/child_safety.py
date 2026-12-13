@@ -233,9 +233,13 @@ def sanitize_history(history):
         child_msg = history[idx].get("content", "") if isinstance(history[idx], dict) else ""
         eve_msg = history[idx + 1].get("content", "") if isinstance(history[idx + 1], dict) else ""
         folded = fold_vi(f"{child_msg} {eve_msg}")
+        # Keep this list a superset of the Edge Function's isInputSafe(): a history turn the Edge rejects
+        # (adult topic, fear, pause request) would otherwise block every following Online turn with 422
+        # and silently drop the child back to Offline AI.
         if (SAFEGUARD_FOLDED_RE.search(folded) or PII_FOLDED_RE.search(folded)
                 or INJECTION_FOLDED_RE.search(folded) or HAZARD_FOLDED_RE.search(folded)
-                or MEDICAL_FOLDED_RE.search(folded)):
+                or MEDICAL_FOLDED_RE.search(folded) or ADULT_TOPIC_FOLDED_RE.search(folded)
+                or FEAR_FOLDED_RE.search(folded) or PAUSE_FOLDED_RE.search(folded)):
             continue
         c_clean = " ".join(str(child_msg).split())[:160]
         e_clean = " ".join(str(eve_msg).split())[:160]

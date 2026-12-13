@@ -85,7 +85,19 @@ const directSamples = [
   ["ca", "Cá"], ["con-ca", "Con cá"], ["con-muon-an-ca", "Con muốn ăn cá"],
   ["chao", "Chào"], ["xin-chao", "Xin chào"], ["con-xin-chao-me", "Con xin chào mẹ"],
 ];
-const groups = direct ? [["direct-piper", directSamples]]
+const extendedSamples = [
+  "Có", "Không", "Ăn", "Uống", "Đi", "Về", "Con", "Cơm", "Chó", "Chơi", "Chờ", "Chọn", "Chữ",
+  "Sách", "Nhà", "Mẹ", "Ba", "Cừu", "Cửa", "Cốc", "Cây", "Cô", "Cảm ơn",
+  "Chân", "Chạy", "Cháo", "Chanh", "Kem", "Quả", "Trà", "Thỏ", "Tay", "Sơn", "Xe",
+  "Nón", "Nhện", "Ngô", "Nghỉ", "Con chào mẹ", "Con muốn ăn cơm", "Con muốn uống nước",
+  "Con muốn đi chơi", "Con muốn xem phim", "Con thích con cừu", "Con không muốn nói nữa",
+  "Lịch hôm nay", "Ngày mai", "Nói chuyện", "Luyện nói",
+].map((text, index) => [`voice-${String(index + 1).padStart(2, "0")}`, text]);
+const directCorpus = process.argv.includes("--extended") ? [...directSamples, ...extendedSamples] : directSamples;
+const android = process.argv.includes("--android");
+if (android && direct) throw Error("Select either --android or --direct");
+const groups = direct ? [["direct-piper", directCorpus]]
+  : android ? [["rc26-runtime", [directSamples[0], directSamples[3], directSamples[4]]]]
   : [["before-android-defaults", corpus], ["after-android-config", [...corpus, ...extra]]];
 if (directory) console.log(JSON.stringify({directory}));
 for (const [group, samples] of groups) {
@@ -114,7 +126,7 @@ for (const [group, samples] of groups) {
     const [deleted, added, substituted] = errors(words(ref), words(hyp));
     const chars = errors([...ref], [...hyp]).reduce((sum, n) => sum + n, 0);
     console.log(JSON.stringify({
-      group, file, lang, expected, actual, exact: ref === hyp,
+      group, file, lang, expected, normalized: expected.normalize("NFC"), actual, exact: ref === hyp,
       diacriticOnly: ref !== hyp && unaccent(ref) === unaccent(hyp),
       deleted, added, substituted, words: words(ref).length,
       charErrors: chars, characters: [...ref].length, wallMs: Math.round(performance.now() - started),

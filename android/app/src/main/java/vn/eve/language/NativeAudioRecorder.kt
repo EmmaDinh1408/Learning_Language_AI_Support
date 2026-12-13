@@ -46,7 +46,6 @@ class NativeAudioRecorder(private val context: Context) {
     private val canceled = AtomicBoolean(false)
     private var worker: Thread? = null
     private var focusRequest: AudioFocusRequest? = null
-    private var activeCallback: ((RecordingResult) -> Unit)? = null
 
     fun isRecording(): Boolean = recording.get()
 
@@ -70,7 +69,7 @@ class NativeAudioRecorder(private val context: Context) {
                 errorMessage = "Micro của điện thoại đang bị tắt. Hãy bật lại micro rồi thử lại.",
             )
         }
-        if (recording.get()) {
+        if (worker != null) {
             return RecordingResult(
                 errorCode = "already_recording",
                 errorMessage = "Micro đang thu âm.",
@@ -109,7 +108,6 @@ class NativeAudioRecorder(private val context: Context) {
 
         canceled.set(false)
         recording.set(true)
-        activeCallback = onFinished
 
         val maxBytes = minOf(MAX_PCM_BYTES, SAMPLE_RATE * BYTES_PER_SAMPLE * clampedMs / 1000)
         worker = Thread({
@@ -160,14 +158,13 @@ class NativeAudioRecorder(private val context: Context) {
                 abandonAudioFocus()
             }
 
-            val cb = synchronized(this) {
-                val callback = activeCallback
-                activeCallback = null
+            // Capture cancellation before another worker can start and reset it.
+            val wasCanceled = synchronized(this) {
                 worker = null
-                callback
-            } ?: return@Thread
-
-            if (canceled.get()) {
+                canceled.get()
+            }
+            val cb = onFinished
+            if (wasCanceled) {
                 cb(RecordingResult(errorCode = "canceled", errorMessage = "Đã dừng thu âm."))
                 return@Thread
             }

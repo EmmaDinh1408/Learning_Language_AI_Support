@@ -11,6 +11,10 @@ Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư m�
 - **Chưa xác minh:** Gemini live (POLICY_BLOCKED theo điều khoản dưới 18, và chưa có phiên Cloud đã xác minh), cài thử và chạy trên OPPO, nghe chất lượng tiếng Việt (HUMAN_LISTENING_PENDING), laptop tắt. Không tuyên bố "Full AI Verified".
 - Kiểm thử trước build: Python 126/126, Edge 22/22, TypeScript và Vite build đạt.
 
+## Theo dõi sau RC25 · Voice Pipeline
+
+Đã xác nhận tham số Piper VIE và NFC từ DEX RC25; WAV AAC đóng gói giữ nguyên từ RC24. Bộ kiểm thử tổng hợp tái hiện lỗi Vosk bỏ từ. Đã sửa tranh chấp sự kiện ghi âm và trạng thái Cloud giữa các lượt. Độ rõ tiếng Việt và đường thu trên OPPO vẫn cần nghiệm thu. Xem [Draft](Draft.md#rc25--điều-tra-lỗi-giọng-nói-trên-oppo--13122026).
+
 ## EVE 5.2.0 · Vietnamese TTS/AAC và learning parity · đã đóng gói trong RC 25
 
 - Android VIE trước đây không truyền inference parameters của Piper config; đã căn chỉnh noise scale `0.5`, noise width `0.333`, length scale `1.0` riêng cho VIE và chuẩn hóa đầu vào NFC. Đây là mismatch cấu hình đã sửa, chưa phải bằng chứng âm “th” đã hết hoặc chất lượng phát âm đạt.

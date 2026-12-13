@@ -826,6 +826,7 @@ class DeviceApiTests(unittest.TestCase):
                 })
                 self.assertEqual(st, 200)
                 self.assertIn(rep["provider"], ("fallback", "safeguard"))
+                self.assertEqual(rep["cloudStatus"], "offline")
             cloud_blocked.assert_not_called()
 
         # 3) Unsafe Cloud output is rejected by client moderation and falls back to Offline AI.

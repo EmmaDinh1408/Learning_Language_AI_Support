@@ -6,6 +6,8 @@ EVE giúp trẻ bày tỏ nhu cầu qua bảng thẻ AAC, luyện nói theo mẫ
 
 **EVE 5.2.0 (versionCode 25)** là Mobile Hybrid **Release Candidate** (chưa phải bản ổn định, chưa xác minh Gemini live, chưa nghiệm thu máy thật) cho Android, application ID `vn.eve.language`. APK tại `android/app/build/outputs/mobile-apk/EVE.apk`, 290.822.180 byte, SHA-256 `18A8D87255EAC231B179B102C6ACBB8F68FC58F22FCA66C6FCF33849957EE0A2`. Build từ commit `ef85af1` (cộng thay đổi versionCode) lúc 08:55 ngày 13/12/2026 (UTC+7). Cùng chứng thư với RC 22 đến RC 24 (SHA-256 `9756ef9e…7375ab1`), cập nhật tại chỗ được. Bản RC 24 (SHA-256 `7A5DE085…2835`) được sao lưu ngoài repository trước khi build.
 
+Người dùng đã ghi nhận lỗi giọng nói khi thử RC25 trên OPPO. Hồ sơ tái hiện và phạm vi kiểm thử nằm trong [Draft](docs/Draft.md#rc25--điều-tra-lỗi-giọng-nói-trên-oppo--13122026).
+
 ## Sử dụng
 
 1. Trên Android 7.0 trở lên, mở APK để cài hoặc cập nhật bằng cùng chữ ký. Khi cần bảo toàn dữ liệu, hãy cập nhật tại chỗ.

@@ -226,12 +226,14 @@ class DeviceChat:
                 vb_config = self._voicebot_config(settings)
             check_in = child_safety.inspect_input(text, locale, vb_config)
             meta = {}
+            cloud_status = "offline"
             if not check_in.allow_cloud:
                 provider = "safeguard" if check_in.category == "safeguard" else "fallback"
                 answer = companion.CompanionReply(check_in.safe_reply, provider)
             elif settings and settings["online_ai"] and vb_config["aiMode"] != "offline":
                 clean_history = child_safety.sanitize_history(history)
                 cloud = self._cloud_voice_reply(check_in.clean_text, locale, clean_history, vb_config)
+                cloud_status = self.last_cloud_status
                 if cloud is not None:
                     answer, meta = cloud
                 else:
@@ -260,7 +262,7 @@ class DeviceChat:
                         """, (str(uuid4()), fact, now))
                     saved = True
             return {"text": answer.text, "provider": answer.provider, "saved": saved,
-                    "cloudStatus": meta.get("cloudStatus", self.last_cloud_status), **meta}
+                    "cloudStatus": cloud_status, **meta}
         finally:
             self.turn_lock.release()
 

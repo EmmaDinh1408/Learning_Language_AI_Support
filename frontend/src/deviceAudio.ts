@@ -14,7 +14,7 @@ type EveAndroidBridgeApi = {
   getMicStatus: (token: string) => string;
   requestMicPermission: (token: string) => boolean;
   openAppSettings: (token: string) => boolean;
-  startRecording: (token: string, maxMs?: number) => string;
+  startRecording: (token: string, maxMs: number, requestId: string) => string;
   stopRecording: (token: string) => boolean;
   cancelRecording: (token: string) => boolean;
 };
@@ -568,7 +568,8 @@ async function startAndroidNativeMicrophone(signal: AbortSignal, onTimeout: () =
   }
 
   // Step 2: Start Kotlin AudioRecord (16 kHz mono 16-bit PCM, explicit 8000ms max duration)
-  const startRaw = bridge.startRecording(token, 8_000);
+  const requestId = crypto.randomUUID();
+  const startRaw = bridge.startRecording(token, 8_000, requestId);
   const startRes = JSON.parse(startRaw || "{}") as { ok?: boolean; code?: string; error?: string; message?: string };
   if (!startRes.ok) {
     const code = normalizeNativeCode(startRes.code || startRes.error);
@@ -591,7 +592,8 @@ async function startAndroidNativeMicrophone(signal: AbortSignal, onTimeout: () =
   };
 
   const onDone = (ev: Event) => {
-    const detail = (ev as CustomEvent<{ wavBase64?: string; durationMs?: number; autoStopped?: boolean }>).detail;
+    const detail = (ev as CustomEvent<{ requestId?: string; wavBase64?: string; durationMs?: number; autoStopped?: boolean }>).detail;
+    if (detail?.requestId !== requestId) return;
     const blob = detail?.wavBase64 ? base64ToBlob(detail.wavBase64, "audio/wav") : null;
     capturedBlob = blob;
     const autoStopped = Boolean(detail?.autoStopped);
@@ -608,7 +610,8 @@ async function startAndroidNativeMicrophone(signal: AbortSignal, onTimeout: () =
   };
 
   const onError = (ev: Event) => {
-    const detail = (ev as CustomEvent<{ code?: string; error?: string; message?: string }>).detail;
+    const detail = (ev as CustomEvent<{ requestId?: string; code?: string; error?: string; message?: string }>).detail;
+    if (detail?.requestId !== requestId) return;
     const code = normalizeNativeCode(detail?.code || detail?.error);
     const err = new NativeAudioError(code, detail?.message || code);
     errorResult = err;

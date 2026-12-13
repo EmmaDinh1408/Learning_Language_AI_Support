@@ -552,13 +552,17 @@ class MainActivity : Activity() {
         fun startRecording(token: String?): String = startRecording(token, NativeAudioRecorder.MAX_DURATION_MS)
 
         @JavascriptInterface
-        fun startRecording(token: String?, maxMs: Int): String {
+        fun startRecording(token: String?, maxMs: Int): String = startRecording(token, maxMs, "")
+
+        @JavascriptInterface
+        fun startRecording(token: String?, maxMs: Int, requestId: String?): String {
             if (!verify(token)) return """{"ok":false,"code":"unauthorized","error":"unauthorized","message":"Không hợp lệ."}"""
             val immediateError = nativeRecorder.start(maxMs) { result ->
                 if (result.wavBase64 != null) {
                     dispatchJsEvent(
                         "eve-native-audio-done",
                         JSONObject()
+                            .put("requestId", requestId.orEmpty().take(64))
                             .put("wavBase64", result.wavBase64)
                             .put("durationMs", result.durationMs)
                             .put("peakLevel", result.peakLevel)
@@ -571,6 +575,7 @@ class MainActivity : Activity() {
                         JSONObject()
                             .put("code", code)
                             .put("error", code)
+                            .put("requestId", requestId.orEmpty().take(64))
                             .put("message", result.errorMessage ?: "Chưa thu âm được."),
                     )
                 }

@@ -4,7 +4,7 @@ EVE giúp trẻ bày tỏ nhu cầu qua bảng thẻ AAC, luyện nói theo mẫ
 
 ## Phiên bản
 
-**EVE 5.2.0 (versionCode 24)** là Mobile Hybrid Release Candidate cho Android, application ID `vn.eve.language`. APK mới tại `android/app/build/outputs/mobile-apk/EVE.apk`, 290.821.643 byte, SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`. Build từ source lúc 23:48:27 ngày 12/12/2026 (UTC+7). APK tích hợp Supabase Eve Healthy và dùng cùng chứng thư với APK 22 và 23. Bản 23 được sao lưu trước build.
+**EVE 5.2.0 (versionCode 25)** là Mobile Hybrid **Release Candidate** (chưa phải bản ổn định, chưa xác minh Gemini live, chưa nghiệm thu máy thật) cho Android, application ID `vn.eve.language`. APK tại `android/app/build/outputs/mobile-apk/EVE.apk`, 290.822.180 byte, SHA-256 `18A8D87255EAC231B179B102C6ACBB8F68FC58F22FCA66C6FCF33849957EE0A2`. Build từ commit `ef85af1` (cộng thay đổi versionCode) lúc 08:55 ngày 13/12/2026 (UTC+7). Cùng chứng thư với RC 22 đến RC 24 (SHA-256 `9756ef9e…7375ab1`), cập nhật tại chỗ được. Bản RC 24 (SHA-256 `7A5DE085…2835`) được sao lưu ngoài repository trước khi build.
 
 ## Sử dụng
 

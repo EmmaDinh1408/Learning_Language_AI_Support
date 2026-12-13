@@ -2,7 +2,16 @@
 
 Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư mục làm việc hiện tại, kể cả thay đổi chưa commit. Tài liệu đối chiếu là `EVE_Bao_cao_BTL_Hoan_chinh.docx`. Mã FR, UC và NFR bên dưới theo bản Word. Chương 7 của báo cáo ghi nhận kết quả prototype trình duyệt và để ngỏ nghiệm thu Android trên APK.
 
-## EVE 5.2.0 · Vietnamese TTS/AAC và learning parity · source-only sau RC 24
+## EVE 5.2.0 · Mobile Hybrid Release Candidate · versionCode 25
+
+- Build ngày 13/12/2026 08:55 (UTC+7) từ commit `ef85af1` bằng `scripts/build_android.ps1` (Hybrid). Đường dẫn: `android/app/build/outputs/mobile-apk/EVE.apk`. 290.822.180 byte, SHA-256 `18A8D87255EAC231B179B102C6ACBB8F68FC58F22FCA66C6FCF33849957EE0A2`. `vn.eve.language`, versionName 5.2.0, versionCode 25, minSdk 24, targetSdk 35, ABI arm64-v8a và x86_64.
+- Kiểm tra độc lập: apksigner v2/v3 hợp lệ, một signer SHA-256 `9756ef9e…7375ab1` (trùng RC 24), `zipalign -c -P 16` đạt, `aapt` badging đúng. Quét bundle web: 0 mẫu GroqCloud, 0 khóa (`AIza`, `sb_secret_`, `gsk_`), 0 mẫu mock AI. Có nhãn "AI ngoại tuyến" mới.
+- So với RC 24: chỉ khác `assets/chaquopy/app.imy` (Python `child_safety`), ba gói web đã băm lại (`index`, `CloudParent`, `cardVision`) và `classes3.dex` (cấu hình Piper VIE của Copilot, commit `a2e72fb`). Các asset âm thanh, model và thư viện native còn lại giống RC 24 về kích thước (1002 tệp).
+- Nội dung mới: nhãn VoiceBot Offline trung thực kèm lý do, nhãn "Gemini" thay "GroqCloud", bộ lọc lịch sử client khớp `isInputSafe` của Edge (tránh rơi Offline im lặng sau lượt nhạy cảm), tham số Piper VIE + NFC của Copilot.
+- **Chưa xác minh:** Gemini live (POLICY_BLOCKED theo điều khoản dưới 18, và chưa có phiên Cloud đã xác minh), cài thử và chạy trên OPPO, nghe chất lượng tiếng Việt (HUMAN_LISTENING_PENDING), laptop tắt. Không tuyên bố "Full AI Verified".
+- Kiểm thử trước build: Python 126/126, Edge 22/22, TypeScript và Vite build đạt.
+
+## EVE 5.2.0 · Vietnamese TTS/AAC và learning parity · đã đóng gói trong RC 25
 
 - Android VIE trước đây không truyền inference parameters của Piper config; đã căn chỉnh noise scale `0.5`, noise width `0.333`, length scale `1.0` riêng cho VIE và chuẩn hóa đầu vào NFC. Đây là mismatch cấu hình đã sửa, chưa phải bằng chứng âm “th” đã hết hoặc chất lượng phát âm đạt.
 - 77 WAV nghiệm thu (12 baseline, 65 sau thay đổi) trong `docs/testing/vietnamese-tts/`; định dạng kỹ thuật PASS, mọi nghe kiểm chứng **HUMAN_LISTENING_PENDING**. Full AAC playback hiện tại **BLOCKED** bởi account guard; không xóa dữ liệu hay đổi tài khoản AVD.
@@ -10,15 +19,16 @@ Ngày đối chiếu 29/11/2026. Mốc này dựa trên các tệp trong thư m�
 - Không có hồi quy học tập được tái hiện trong automated tests; UI learning flows, microphone vật lý, Vosk với giọng thật và OPPO **NOT TESTED/BLOCKED**. Chi tiết ma trận, sample hashes và handover: [Vietnamese TTS/AAC audit](Draft.md#eve-vietnamese-tts-aac-learning-parity).
 - APK chính thức RC24 giữ nguyên SHA-256 `7A5DE085F307ED082E6099752A5C78650AF962D0155F869ADC6A189D82DD2835`; APK debug nội bộ được giữ ngoài repository. Không đổi versionCode. Commit code/assets: `a2e72fb` (local); commit tài liệu theo sau.
 
-## EVE 5.2.0 · Kiểm toán AI sau RC 24 · chưa đóng gói APK
+## EVE 5.2.0 · Kiểm toán AI sau RC 24 · đã đóng gói trong RC 25
 
-Ngày 13/12/2026, Claude Code tiếp quản từ commit `0bf6d7d`. APK 24 giữ nguyên, chưa có `versionCode` 25.
+Ngày 13/12/2026, Claude Code tiếp quản từ commit `0bf6d7d`. APK 24 được sao lưu rồi thay bằng RC 25 (xem mục versionCode 25 bên trên).
 
 - Sửa nhãn VoiceBot trẻ em: mọi câu trả lời Offline đều có nhãn "AI ngoại tuyến", kèm lý do khi Online bị bỏ qua. Trước đó nhãn của câu trả lời `local` để trống.
 - Đổi nhãn "GroqCloud" thành "Gemini" ở trạng thái AI trẻ em. Sửa `.env.example` theo bộ secret `EVE_AI_*` thực tế.
 - Ma trận 18 tính năng AI và kết quả anti-mock có trong `docs/Draft.md`. Quét bundle, tài sản APK sinh ra và mã nguồn không thấy dữ liệu AI giả hay khóa nhà cung cấp.
 - Gemini live vẫn BLOCKED: điều khoản Gemini API cấm ứng dụng hướng tới người dưới 18 tuổi, và Free Tier dùng nội dung để cải tiến sản phẩm. Consent ledger còn ghi nhà cung cấp `groq`. Cả hai chờ quyết định của chủ dự án trước khi đổi production.
-- Kiểm thử: Python 123/123, Edge Function 22/22, TypeScript và Vite build đạt.
+- Sửa thêm lỗi parity: bộ lọc lịch sử client `sanitize_history` không loại chủ đề người lớn, nỗi sợ, "không muốn nói nữa" như Edge, gây 422 và rơi Offline ở các lượt sau. Commit `ef85af1`.
+- Kiểm thử: Python 126/126, Edge Function 22/22, TypeScript và Vite build đạt.
 
 ## EVE 5.2.0 · Mobile Hybrid Release Candidate · versionCode 24
 

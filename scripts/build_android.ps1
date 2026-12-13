@@ -204,7 +204,7 @@ if ($LASTEXITCODE -ne 0 -or $signature -notmatch '(?im)Signer #1 certificate SHA
 & $zipalign -c -P 16 -v 4 $builtApk *> $null
 if ($LASTEXITCODE -ne 0) { throw 'APK ZIP/native-library alignment validation failed.' }
 $badging = (& $aapt dump badging $builtApk 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='vn\.eve\.language'.*versionCode='24'.*versionName='5\.2\.0'" -or
+if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='vn\.eve\.language'.*versionCode='25'.*versionName='5\.2\.0'" -or
     $badging -notmatch "sdkVersion:'24'" -or $badging -notmatch "targetSdkVersion:'35'") {
   throw 'APK manifest identity or SDK levels do not match the Mobile release requirements.'
 }
